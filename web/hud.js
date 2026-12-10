@@ -25,7 +25,12 @@ const etTime = (iso) => iso ? NY_HM.format(new Date(iso)) : "";
 const simNow = () => { const c = S.clock; if (!c) return Date.now(); return c.frozen ? c.now : c.now + (Date.now() - c.recv) * c.speed; };
 const mkClock = (c) => ({ now: Date.parse(c.now), recv: Date.now(), speed: c.speed || 1, frozen: !!c.frozen });
 const pickOf = (t) => S.picks.find((p) => p.ticker === t);
-const STATUS = { armed: "Armed", triggered: "Triggered", win: "Target", loss: "Stopped", timeout: "Flat 3:30", no_trigger: "Expired" };
+// a top setup, or a watchlist ticker that has its own trigger levels today
+const trackedOf = (t) => pickOf(t) || (S.strats || []).find((x) => x.ticker === t) || (S.watch || []).find((w) => w.ticker === t && w.entry != null);
+// a setup's id: a ticker can be a scanner pick and a strategy setup (SPY 30-minute) at once
+const keyOf = (p) => p.key || p.ticker;
+const findKey = (k) => S.picks.find((p) => keyOf(p) === k) || (S.strats || []).find((p) => keyOf(p) === k) || (S.watch || []).find((p) => keyOf(p) === k);
+const STATUS = { forming: "Range forming", armed: "Armed", triggered: "Triggered", win: "Target", loss: "Stopped", timeout: "Flat 3:30", no_trigger: "Expired", no_setup: "No setup" };
 // Trade-plan clock from config.py (sent as S.rules); defaults match config if it's missing.
 const RULES = () => S.rules || { trigger_min: 720, trigger: "12:00", trigger_words: "noon", flat: "3:30", exit_words: "flat by 3:30", timeout_label: "Flat 3:30" };
 function applyRules() {
@@ -49,7 +54,7 @@ class Spring {
    Jarvis sits to the left of the deck and the wire to the right. Sectors are one step deeper, tickers two.
    Moving between them flies the camera, so the old page's glass slides or rushes past while the new one arrives. */
 
-const POS = { jarvis: [-1, 0], command: [0, 0], wire: [1, 0], history: [2, 0], sector: [0, 1], ticker: [0, 2] };
+const POS = { premarket: [-2, 0], jarvis: [-1, 0], command: [0, 0], wire: [1, 0], history: [2, 0], sector: [0, 1], ticker: [0, 2] };
 const SC = {};
 let route = { page: "command" };
 let flat = false;
@@ -104,6 +109,7 @@ function go(next, { push = true } = {}) {
   if (!B.on || A === B) { B.x.snap(v[0]); B.z.snap(v[1]); }
   B.x.set(0); B.z.set(0);
   if (next.page === "ticker") S.focus = next.ticker;
+  if (next.page !== "history" && S.tt) EXT.tt(null);
   showScene(B);
   document.body.dataset.page = next.page;
   renderRoute();
@@ -149,7 +155,7 @@ function parseHash() {
   const [, a, b] = (location.hash || "").split("/");
   if (a === "ticker" && b) return { page: "ticker", ticker: decodeURIComponent(b).toUpperCase(), from: "command" };
   if (a === "sector" && b) return { page: "sector", sector: decodeURIComponent(b) };
-  if (a === "wire" || a === "jarvis" || a === "history") return { page: a };
+  if (a === "wire" || a === "jarvis" || a === "history" || a === "premarket") return { page: a };
   return { page: "command" };
 }
 
@@ -291,8 +297,10 @@ function renderHistPatterns() {
 }
 
 function renderHistDay() {
-  const i = H.idx.get(H.sel), day = H.data.days[i];
+  if (EXT.hist === "mine") return;
+  const i = H.idx.get(H.sel), day = H.data?.days[i];
   if (!day) return;
+  if (route.page === "history") EXT.tt(day);
   for (const b of $$(".hc[aria-pressed=true]")) b.setAttribute("aria-pressed", "false");
   const cell = $(`.hc[data-hday="${day.d}"]`);
   if (cell) cell.setAttribute("aria-pressed", "true");
@@ -365,25 +373,38 @@ function connect() {
   on("scan", (d) => {
     S.scan = d.scan;
     if (d.picks) S.picks = d.picks;
-    if (d.radar) { S.radar = d.radar; World.sync(); }
+    if (d.skipped) S.skipped = d.skipped;
+    if (d.watch) S.watch = d.watch;
+    if (d.strats) S.strats = d.strats;
+    if (d.strat_state) S.strat_state = d.strat_state;
+    if (d.radar || d.watch) { if (d.radar) S.radar = d.radar; World.sync(); }
     if (d.focus && !S.focus) setFocus(d.focus, false);
     renderPicks(); renderRadarOverlay(); renderFocus(); renderSuggestions(); renderCtx();
     if (route.page === "sector") renderSector();
   });
   on("picks", (list) => {
     for (const u of list) {
-      const p = pickOf(u.ticker);
+      const p = findKey(u.key || u.ticker);
       if (!p) continue;
-      if (u.status && u.status !== p.status) World.event(u.ticker, u.status);
+      if (u.status && p.status && u.status !== p.status) EXT.fx(u.ticker, u.status);
       Object.assign(p, u);
     }
     renderPicks(); renderRadarOverlay(); renderCtx();
     if (pickOf(S.focus)) renderFocus();
     if (route.page === "sector") renderSector();
   });
+  on("strats", (d) => {
+    S.strats = d.strats || [];
+    if (d.state) S.strat_state = d.state;
+    if (d.budget) S.budget = d.budget;
+    renderPicks(); renderCtx(); EXT.renderJarvisDay();
+    if (trackedOf(S.focus)) renderFocus();
+  });
+  on("budget", (b) => { S.budget = b; renderPicks(); });
   on("pick", (p) => {
-    const i = S.picks.findIndex((x) => x.ticker === p.ticker);
-    if (i >= 0) { if (S.picks[i].status !== p.status) World.event(p.ticker, p.status); S.picks[i] = p; }
+    const arr = p.strat ? (S.strats || (S.strats = [])) : p.watch ? (S.watch || (S.watch = [])) : S.picks;
+    const i = arr.findIndex((x) => keyOf(x) === keyOf(p));
+    if (i >= 0) { if (arr[i].status !== p.status) EXT.fx(p.ticker, p.status); arr[i] = p; }
     renderPicks(); ribbonDirty();
     if (p.ticker === S.focus) renderFocus();
   });
@@ -395,6 +416,7 @@ function connect() {
   on("calendar", (c) => { S.calendar = c; renderToday(); renderCtx(); ribbonDirty(); });
   on("voice", (v) => { S.voice = v; renderVoice(); });
   on("jarvis", (m) => onJarvis(m));
+  EXT.wire(on);
 }
 
 function setLink(ok) {
@@ -409,15 +431,16 @@ function renderAll() {
   renderMode(); renderPhase(); renderStrip(); renderVoice(); renderPicks(); renderToday();
   renderRadarOverlay(); renderFocus(); renderFeed(); renderMiniFeed(); renderSources(); renderJarvisHead();
   renderSuggestions(); renderCtx(); renderRoute(); ribbonDirty();
+  EXT.renderAll();
 }
 
 function renderMode() {
   const el = $("#mode");
   if (S.mode === "replay") {
-    el.className = "mode replay";
+    el.className = "mode replay"; document.body.dataset.mode = "replay";
     $("#mode-text").textContent = `Replay · ${NY_DAY.format(new Date(S.day + "T12:00:00"))} · ${S.clock.speed}×`;
   } else {
-    el.className = "mode live";
+    el.className = "mode live"; document.body.dataset.mode = "live";
     $("#mode-text").textContent = "Live";
   }
 }
@@ -471,29 +494,107 @@ function renderPicks() {
     } else if (sc.status === "error") {
       el.innerHTML = `<div class="empty"><strong>The scan didn't run.</strong> ${esc(sc.message)}</div>`;
     } else if (sc.status === "done") {
-      el.innerHTML = `<div class="empty"><strong>No setups passed the filters today.</strong> No signal means no trade.</div>`;
+      el.innerHTML = topHtml() + `<div class="empty"><strong>No setups passed the filters today.</strong> No signal means no trade.</div>` + stratsHtml();
     } else {
       el.innerHTML = `<div class="empty"><strong>The scan runs at 9:36 ET</strong>, after the first 5-minute candle closes. Meanwhile the wire, the calendar and the option chains are live, and you can ask Jarvis anything. ${esc(sc.message || "")}</div>`;
     }
     return;
   }
-  el.innerHTML = S.picks.map((p) => pickRow(p, { current: p.ticker === S.focus, attr: `data-t="${p.ticker}"` })).join("");
+  let h = topHtml() + `<div class="list-h">Scanner picks</div>` + S.picks.map((p) => pickRow(p, { current: p.ticker === S.focus, attr: `data-t="${p.ticker}"` })).join("");
+  h += stratsHtml();
+  const W = S.watch || [];
+  if (W.length) {
+    h += `<div class="list-h">Your watchlist</div>` + W.map((w) => w.entry != null
+      ? pickRow({ ...w, rank: "★" }, { current: w.ticker === S.focus, attr: `data-t="${w.ticker}"` })
+      : `<button class="pick watch-off" data-dive="${esc(w.ticker)}" title="Open ${esc(w.ticker)}"><span class="pick-rank">★</span><span class="pick-main"><span class="pick-ticker">${esc(w.ticker)}</span></span><span class="pick-sub">${esc(w.why || "no setup today")}</span><span class="pick-status">${chip("no_setup")}</span></button>`).join("");
+  }
+  const K = S.skipped || [];
+  if (K.length) {
+    h += `<div class="list-h">Skipped: option too thin</div>` + K.map((k) => `<button class="skip-row" data-dive="${esc(k.ticker)}" title="Open ${esc(k.ticker)}"><span class="tk">${esc(k.ticker)}</span><span class="why">${esc(k.skipped_why || "contract failed the check")}</span></button>`).join("");
+  }
+  el.innerHTML = h;
+}
+
+// The day's top N (the budget trades): ranked by tested edge, with how often a daily top N hit in the backtest.
+function topHtml() {
+  const b = S.budget;
+  if (!b?.top?.length) return "";
+  const info = S.strat_info || {}, n = b.top.length;
+  const rows = b.top.map((x, i) => {
+    const v = info[x.strategy] || info.top || { short: "TOP", name: "Scanner pick" };
+    const side = x.dir === 0 ? `<span class="side either">${x.ranged ? "EITHER" : "AT " + esc(x.or_end || "10:00")}</span>`
+      : `<span class="side ${x.dir > 0 ? "calls" : "puts"}">${icon(x.dir > 0 ? "i-up" : "i-down")}${x.dir > 0 ? "CALLS" : "PUTS"}</span>`;
+    return `<button class="t3-row" data-t="${esc(x.ticker)}" aria-current="${x.ticker === S.focus}" title="Open ${esc(x.ticker)}">
+      <span class="t3-n">${i + 1}</span><span class="t3-main"><span class="t3-tk">${esc(x.ticker)}</span>${side}</span>${chip(x.status)}
+      <span class="t3-sub">${esc(v.name)}${x.strategy ? "" : " #" + x.rank}${x.slot && b.on ? ` · <b>trade ${x.slot} of ${b.max}</b>` : ""}</span></button>`;
+  }).join("");
+  return `<section class="top3" aria-label="Top ${n} today">
+    <div class="t3-head"><h3>Top ${n} today</h3>${b.on ? `<span class="bud-s">$${Math.round(b.daily)} a day · $${Math.round(b.per_trade)} a trade</span>` : ""}</div>
+    <div class="t3-list">${rows}</div>${topOdds(n)}</section>`;
+}
+
+function topOdds(n) {
+  const O = S.top_odds || {}, keys = Object.keys(O);
+  const r = O[keys.find((k) => /alert/.test(k))]?.find((x) => x.n === n);
+  const o = O[keys.find((k) => /older/.test(k))]?.find((x) => x.n === n);
+  if (!r) return "";
+  const cell = (label, a, b) => `<div><b class="num">${Math.round(a * 100)}%</b><span>${label}</span>${b != null ? `<small class="num">older ${Math.round(b * 100)}%</small>` : ""}</div>`;
+  return `<div class="t3-odds" title="Backtest of the same top ${n} every day. Big number: the last 12 months, bought after the alert. Small: the older two years on 5-minute bars.">
+      ${cell("1+ hit target", r.p_ge1, o?.p_ge1)}${cell("2+ hit target", r.p_ge2, o?.p_ge2)}${cell("days green", r.p_net_pos, o?.p_net_pos)}</div>
+    <div class="t3-note">At 1:1, one target and two stops is a losing day. Average day ${rr(r.net_r_day)}${o ? `, ${rr(o.net_r_day)} in the older years` : ""}.</div>`;
+}
+
+function stratsHtml() {
+  const L = S.strats || [], st = S.strat_state || {}, info = S.strat_info || {};
+  if (!L.length && st.status !== "running" && !st.note) return "";
+  let h = `<div class="list-h">Strategy setups${st.status === "running" ? " · checking" : ""}</div>`;
+  h += L.map((x) => pickRow({ ...x, rank: info[x.strategy]?.short || "" }, { current: x.ticker === S.focus, attr: `data-t="${x.ticker}"` })).join("");
+  if (!L.length && st.status === "done") h += `<div class="strat-none">${esc(st.note || "No strategy setups today.")}</div>`;
+  return h;
+}
+
+// tested hit rate for a strategy setup (last 12 months, bought after the alert)
+function stratHit(p) {
+  const v = (S.strat_info || {})[p.strategy];
+  const row = v?.tested.find((r) => /Last 12 months, alert/i.test(r[0]) && (p.strategy !== "index30" || r[0].startsWith(p.ticker)));
+  return row ? Math.round(row[1] * 100) + "%" : "—";
+}
+
+function budgetBadge(p) {
+  const b = p?.budget;
+  if (!S.budget?.on || !b) return "";
+  if (b.slot) return `<span class="bud-b in" title="Budget trade ${b.slot} of ${S.budget.max}">${b.slot}/${S.budget.max}</span>`;
+  if (b.over) return `<span class="bud-b over" title="Broke out after your ${S.budget.max} budget trades were used">over</span>`;
+  if (b.eligible && (p.status === "armed" || p.status === "forming")) return `<span class="bud-b ok" title="Counts toward your budget if it breaks out"></span>`;
+  return "";
+}
+
+// levels for one side of a first-break setup (mirrors strategies.set_side)
+function sideOf(p, d) {
+  const h = p.or_high, l = p.or_low, e = d > 0 ? h : l, m = S.settings?.target_mult ?? 0.5;
+  return { dir: d, side: d > 0 ? "CALLS" : "PUTS", entry: e, stop: (h + l) / 2, target: e + d * m * (h - l) };
 }
 
 function pickRow(c, { current = false, attr = "" } = {}) {
-  const p = pickOf(c.ticker);
-  const up = c.dir > 0;
-  const cert = c.certainty == null ? "—" : Math.round(c.certainty * 100) + "%";
+  const p = c.strat ? c : trackedOf(c.ticker);
+  const dir = (p || c).dir, up = dir > 0;
+  const info = (S.strat_info || {})[p?.strategy];
+  const cert = c.strat ? stratHit(c) : c.certainty == null ? "—" : Math.round(c.certainty * 100) + "%";
   let sub;
-  if (p) {
+  if (p && p.either && p.or_high == null) sub = esc((p.reasons || [])[0] || "Range forming");
+  else if (p && dir === 0) sub = `above ${px(p.or_high)} calls · below ${px(p.or_low)} puts`;
+  else if (p) {
     const last = p.last != null ? ` → ${px(p.last)}` : "";
     const r = p.status === "triggered" ? ` · ${rr(p.r_now)}` : "";
-    sub = `${px(p.entry)}${last}${r}`;
+    const o = p.opt?.pnl != null ? ` · <span class="${p.opt.pnl >= 0 ? "pos" : "neg"}">opt ${spct(p.opt.pnl, 0)}</span>` : "";
+    sub = `${px(p.entry)}${last}${r}${o}`;
   } else sub = `volume ${c.rvol.toFixed(1)}× normal · score ${c.score.toFixed(2)}`;
-  return `<button class="pick" role="listitem" ${attr} aria-current="${current}" title="${current ? "Open" : "Focus"} ${c.ticker}">
+  const side = dir === 0 ? `<span class="side either">EITHER</span>` : `<span class="side ${up ? "calls" : "puts"}">${icon(up ? "i-up" : "i-down")}${up ? "CALLS" : "PUTS"}</span>`;
+  const tag = info && !c.strat ? `<span class="strat-tag" title="${esc(info.name)}">${info.short}</span>` : "";
+  return `<button class="pick${c.strat ? " strat" : ""}" role="listitem" ${attr} aria-current="${current}" title="${current ? "Open" : "Focus"} ${c.ticker}${info ? " · " + esc(info.name) : ""}">
     <span class="pick-rank">${c.rank}</span>
-    <span class="pick-main"><span class="pick-ticker">${c.ticker}</span><span class="side ${up ? "calls" : "puts"}">${icon(up ? "i-up" : "i-down")}${up ? "CALLS" : "PUTS"}</span></span>
-    <span class="pick-cert" title="Certainty">${cert}</span>
+    <span class="pick-main"><span class="pick-ticker">${c.ticker}</span>${side}${tag}${budgetBadge(p)}</span>
+    <span class="pick-cert" title="${c.strat ? "Tested hit rate, last 12 months, bought after the alert" : "Certainty"}">${cert}</span>
     <span class="pick-sub">${sub}</span>
     <span class="pick-status">${p ? chip(p.status) : `<span class="chip waiting">Candidate</span>`}</span>
     <span class="pick-node" aria-hidden="true"></span>
@@ -849,6 +950,7 @@ function renderRoute() {
   if (route.page === "sector") renderSector();
   if (route.page === "ticker") renderTicker();
   if (route.page === "history") { renderHistory(); loadHistory(); }
+  if (route.page === "premarket") EXT.renderPremarket();
 }
 
 function crumbTrail(parts) {
@@ -929,11 +1031,21 @@ function gaugeHtml(p, base) {
     </div>`;
 }
 
+function runnerHtml(p) {
+  if (!p || p.status !== "win" || !S.settings?.scale_out || !p.target2) return "";
+  const rn = p.runner || {};
+  const msg = { running: `Half sold at ${px(p.target)}. Runner: stop ${px(p.entry)} (breakeven), out at ${px(p.target2)} (2R).`,
+    target2: `Runner hit ${px(p.target2)} (2R). Trade done.`, breakeven: `Runner stopped at breakeven ${px(p.entry)}. Trade done.`,
+    flat: `Runner closed at the flat time.` }[rn.state || "running"];
+  return `<div class="runner ${rn.state || "running"}">${icon(rn.state === "breakeven" ? "i-warn" : "i-check")}<span>${esc(msg)}</span></div>`;
+}
+
 function focusHeadHtml(t, d, p) {
   const up = p ? p.dir > 0 : null;
   const base = S.scan?.header?.base_rate;
   const cand = S.radar.find((c) => c.ticker === t);
-  const tags = p ? `<span class="side ${up ? "calls" : "puts"}">${icon(up ? "i-up" : "i-down")}${p.side}</span>${chip(p.status)}`
+  const sinfo = (S.strat_info || {})[p?.strategy];
+  const tags = p ? (p.dir === 0 ? `<span class="side either">EITHER SIDE</span>` : `<span class="side ${up ? "calls" : "puts"}">${icon(up ? "i-up" : "i-down")}${p.side}</span>`) + chip(p.status) + (sinfo ? `<span class="strat-tag">${esc(sinfo.name)}</span>` : "")
     : cand ? `<span class="side ${cand.dir > 0 ? "calls" : "puts"}">${icon(cand.dir > 0 ? "i-up" : "i-down")}${cand.dir > 0 ? "CALLS" : "PUTS"}</span><span class="chip waiting">Candidate #${cand.rank}</span>`
     : `<span class="chip waiting">Not a pick</span>`;
   let h = `<div class="focus-head"><div class="fh-row"><div>
@@ -941,7 +1053,7 @@ function focusHeadHtml(t, d, p) {
       <div class="fh-name">${esc(d?.name || "")}</div>
       <div class="fh-tags">${tags}</div></div>`;
   if (p && p.certainty != null) {
-    h += gaugeHtml(p, base) + `</div><div class="meter-note"><span>Chance it hits target before stop, once triggered</span>${base != null ? `<span class="base">base ${pct(base, 0)}</span>` : ""}</div>`;
+    h += gaugeHtml(p, base) + `</div>${p.watch ? `<div class="meter-note"><span>On your watchlist (rank #${p.rank} today)</span></div>` : ""}<div class="meter-note"><span>Chance it hits target before stop, once triggered</span>${base != null ? `<span class="base">base ${pct(base, 0)}</span>` : ""}</div>`;
   } else h += `</div>`;
   return h + `</div>`;
 }
@@ -949,6 +1061,14 @@ function focusHeadHtml(t, d, p) {
 function levelsHtml(p) {
   if (!p) return "";
   const live = p.last != null ? px(p.last) : "—";
+  if (p.entry == null) {
+    if (p.or_high == null) return `<div class="levels"><div style="grid-column:1/-1"><div class="lvl-k">Range</div><div class="lvl-v" style="font-size:13px">${esc((p.reasons || [])[0] || "Forming")}</div></div></div>`;
+    return `<div class="levels">
+    <div><div class="lvl-k">Calls above</div><div class="lvl-v hot">${px(p.or_high)}</div></div>
+    <div><div class="lvl-k">Puts below</div><div class="lvl-v hot">${px(p.or_low)}</div></div>
+    <div><div class="lvl-k">Stop (middle)</div><div class="lvl-v">${px((p.or_high + p.or_low) / 2)}</div></div>
+    <div><div class="lvl-k">Last</div><div class="lvl-v">${live}</div></div></div>`;
+  }
   return `<div class="levels">
     <div><div class="lvl-k">Trigger</div><div class="lvl-v hot">${px(p.entry)}</div></div>
     <div><div class="lvl-k">Stop</div><div class="lvl-v">${px(p.stop)}</div></div>
@@ -966,10 +1086,10 @@ function renderDeckFocus() {
     return;
   }
   const d = S.detail && S.detail.ticker === t ? S.detail : null;
-  const p = pickOf(t);
+  const p = trackedOf(t);
   el.innerHTML = focusHeadHtml(t, d, p) +
     `<div class="df-chart"><canvas class="chart" id="deck-chart"></canvas></div>
-     <div class="df-foot">${levelsHtml(p)}<button class="dive-btn" data-dive="${esc(t)}">${icon("i-dive")}Go inside ${esc(t)}</button></div>`;
+     <div class="df-foot">${levelsHtml(p)}${runnerHtml(p)}<button class="dive-btn" data-dive="${esc(t)}">${icon("i-dive")}Go inside ${esc(t)}</button></div>`;
   drawChart($("#deck-chart"), d?.bars || [], p, d?.options, !d);
 }
 
@@ -977,19 +1097,24 @@ function renderTicker() {
   if (route.page !== "ticker") return;
   const t = route.ticker;
   const d = S.detail && S.detail.ticker === t ? S.detail : null;
-  const p = pickOf(t);
+  const p = trackedOf(t);
   const o = d?.options;
   const main = $("#tk-main"), opts = $("#tk-opts");
   const s1 = main.scrollTop, s2 = opts.scrollTop;
 
   let h = focusHeadHtml(t, d, p);
-  if (p) h += `<div class="fsec">${levelsHtml(p).replace('class="levels"', 'class="levels" style="margin-top:0"')}</div>`;
+  if (p) h += `<div class="fsec">${levelsHtml(p).replace('class="levels"', 'class="levels" style="margin-top:0"')}${runnerHtml(p)}</div>`;
   if (p) {
-    h += `<div class="fsec"><div class="fsec-head"><h3>Why</h3><span class="head-note">rvol ${p.rvol.toFixed(1)}× · gap ${p.gap_atr >= 0 ? "+" : "−"}${Math.abs(p.gap_atr).toFixed(1)} ATR</span></div><ul class="why">
+    const hn = p.rvol != null ? `rvol ${p.rvol.toFixed(1)}× · gap ${p.gap_atr >= 0 ? "+" : "−"}${Math.abs(p.gap_atr).toFixed(1)} ATR` : p.gap_pct != null ? `gap ${spct(p.gap_pct, 1)}` : "";
+    h += `<div class="fsec"><div class="fsec-head"><h3>Why</h3><span class="head-note">${hn}</span></div><ul class="why">
       ${p.reasons.map((r) => `<li class="good">${icon("i-plus")}<span>${esc(r)}</span></li>`).join("")}
       ${p.warnings.map((r) => `<li class="bad">${icon("i-warn")}<span>${esc(r)}</span></li>`).join("")}
     </ul></div>`;
-    h += contractHtml(p, p.contract);
+    if (p.strategy) h += EXT.strategyCard(p.strategy, p);
+    h += EXT.playbookHtml(p);
+    if (p.entry == null) {
+      if (p.or_high != null) h += contractHtml({ ...p, ...sideOf(p, 1) }, p.contracts?.up, "If it breaks up: calls") + contractHtml({ ...p, ...sideOf(p, -1) }, p.contracts?.dn, "If it breaks down: puts");
+    } else h += contractHtml(p, p.contract);
   } else {
     const cand = S.radar.find((c) => c.ticker === t);
     h += `<div class="fsec"><div class="empty" style="padding:0">${cand ? `${esc(t)} passed the scan filters (rank #${cand.rank}) but didn't make today's top setups, so there are no trigger levels.` : `${esc(t)} isn't one of today's scan candidates. You can still read its option chain, gamma and news here.`}</div></div>`;
@@ -1048,12 +1173,34 @@ function renderTicker() {
 
 function money(v) { return v == null ? "—" : "$" + px(v); }
 
-function contractHtml(p, c) {
-  let h = `<div class="fsec"><div class="fsec-head"><h3>Suggested contract</h3><span class="head-note">delta 0.45–0.60, at most $3</span></div>`;
+function contractHtml(p, c, head = "Suggested contract") {
+  const st = S.settings || {};
+  let h = `<div class="fsec"><div class="fsec-head"><h3>${esc(head)}</h3><span class="head-note">delta 0.45–0.60, ask ≤ $${(st.opt_max_ask ?? 3).toFixed(2)}</span></div>`;
   if (!c) return h + `<div class="line-skel"></div><div class="line-skel" style="width:60%"></div><div class="head-note">Waiting for the option chain...</div></div>`;
   const copyText = `${p.ticker} ${c.label}`;
   h += `<div class="contract"><div class="c-top"><span class="c-label">${esc(p.ticker)} ${esc(c.label)}</span><span class="c-price">${money(c.price)}</span></div>
     <div class="c-meta">${c.stale ? "last trade" : `bid ${px(c.bid)} · ask ${px(c.ask)} · spread ${pct(c.spread_pct, 0)}`} · Δ ${c.delta.toFixed(2)} · IV ${pct(c.iv, 0)} · OI ${c.oi.toLocaleString()}</div>`;
+  const g = c.gate;
+  if (g) {
+    const lab = { spread: (v) => `Spread ${v == null ? "—" : pct(v, 1)}`, oi: (v, x) => `OI ${(v || 0).toLocaleString()} · vol ${(x.vol || 0) >= 1000 ? Math.round(x.vol / 1000) + "k" : (x.vol || 0)}`, ask: (v) => `Ask ${v ? "$" + v.toFixed(2) : "—"}`, delta: (v) => `Δ ${v == null ? "—" : Math.abs(v).toFixed(2)}` };
+    h += `<div class="gate ${g.ok === true ? "pass" : g.ok === false ? "fail" : "info"}"><div class="gate-row">${g.checks.map((x) => `<span class="gk ${x.ok ? (x.ideal ? "ideal" : "ok") : "bad"}" title="${esc(x.ok ? "Passes" : x.why)}">${icon(x.ok ? "i-check" : "i-x")}${lab[x.k] ? lab[x.k](x.v, x) : esc(x.k)}</span>`).join("")}</div>
+      ${g.ok === false ? `<div class="gate-msg">${p.status === "armed" ? "Skip" : "Fails the check at today's quotes"}: ${esc(g.why)}</div>` : g.ok === true ? `<div class="gate-msg ok">Liquid enough to trade</div>` : g.note ? `<div class="gate-msg">${esc(g.note)}</div>` : ""}</div>`;
+  }
+  if (c.limit) h += `<div class="limit">Limit <b class="num">~${money(c.limit)}</b> (the mid). Don't chase above it.</div>`;
+  const ask = c.ask || c.price, bud = S.budget;
+  if (bud?.on && ask > 0) {
+    const cost = ask * 100, n = Math.floor(bud.per_trade / cost);
+    h += n >= 1 ? `<div class="bud-fit">Your budget: <b class="num">${n} contract${n > 1 ? "s" : ""}</b> at ${money(ask)} = $${Math.round(n * cost)} of $${Math.round(bud.per_trade)} a trade</div>`
+      : `<div class="bud-fit over">One contract costs $${Math.round(cost)}, over your $${Math.round(bud.per_trade)} a trade</div>`;
+  }
+  if (c.at_entry != null && (p.status === "armed" || p.status === "forming")) {
+    const half = c.bid != null && c.ask ? Math.max(0, (c.ask - c.bid) / 2) : 0;
+    h += `<div class="order-ready"><span class="kv-k">Order ready</span><span>At the ${px(p.entry)} breakout this contract should be about <b class="num">${money(c.at_entry)}</b>. Have a buy limit near <b class="num">${money(c.at_entry + half)}</b> typed in before it breaks: most of the edge is in the first minute.</span></div>`;
+  }
+  if (p.opt && p.opt.entry) {
+    const pn = p.opt.pnl;
+    h += `<div class="c-live"><span class="kv-k">${p.opt.done ? "Contract result (est.)" : "Contract now (est.)"}</span><span class="num">${money(p.opt.entry)} → ${money(p.opt.now)} <b class="${pn >= 0 ? "gain" : "lossv"}">${spct(pn, 0)}</b></span></div>`;
+  }
   if (c.stale) h += `<div class="c-warn">${icon("i-warn")}<span>Market's closed, so this is the last trade, not a live quote.</span></div>`;
   if (c.problem) h += `<div class="c-warn">${icon("i-warn")}<span>${esc(c.problem)}. Showing the closest match instead.</span></div>`;
   if (c.at_target != null) {
@@ -1092,9 +1239,12 @@ function drawChart(cv, bars, p, o, loading) {
   let lo = Infinity, hi = -Infinity;
   for (const b of bars) { lo = Math.min(lo, b[3]); hi = Math.max(hi, b[2]); }
   const lv = [];
-  if (p) {
+  if (p && p.entry != null) {
     lv.push({ v: p.target, label: "TGT", color: "#ffb547", dash: [] }, { v: p.entry, label: "TRIG", color: "#5ee7ff", dash: [] }, { v: p.stop, label: "STOP", color: "#ff6b6b", dash: [4, 3] });
     lo = Math.min(lo, p.stop, p.target); hi = Math.max(hi, p.stop, p.target);
+  } else if (p && p.or_high != null) {
+    lv.push({ v: p.or_high, label: "CALLS", color: "#5ee7ff", dash: [] }, { v: p.or_low, label: "PUTS", color: "#5ee7ff", dash: [] });
+    lo = Math.min(lo, p.or_low); hi = Math.max(hi, p.or_high);
   }
   if (o && (!S.mode || S.mode === "live" || Math.abs(o.spot / bars[bars.length - 1][4] - 1) < 0.03)) {
     const span = (hi - lo) || hi * 0.01;
@@ -1111,9 +1261,10 @@ function drawChart(cv, bars, p, o, loading) {
     ctx.strokeStyle = "rgba(150,225,255,0.06)"; ctx.beginPath(); ctx.moveTo(x, T); ctx.lineTo(x, h - B); ctx.stroke();
     ctx.fillText(hr > 12 ? hr - 12 + "p" : hr + (hr === 12 ? "p" : "a"), x, h - 5);
   }
-  if (p) {
+  if (p && p.or_high != null) {
+    const [eh, em] = (p.or_end || "9:35").split(":").map(Number), orMin = eh * 60 + em - 570;
     ctx.fillStyle = "rgba(94,231,255,0.09)";
-    ctx.fillRect(tx(open), ty(p.or_high), tx(open + 300) - tx(open), ty(p.or_low) - ty(p.or_high));
+    ctx.fillRect(tx(open), ty(p.or_high), tx(open + orMin * 60) - tx(open), ty(p.or_low) - ty(p.or_high));
   }
   const vmax = Math.max(...bars.map((b) => b[5])) || 1;
   ctx.fillStyle = "rgba(94,231,255,0.16)";
@@ -1257,14 +1408,14 @@ function renderJarvisHead() {
 }
 
 function renderCtx() {
-  const c = { triggered: 0, win: 0 };
-  for (const p of S.picks) if (p.status in c) c[p.status]++;
+  const c = { broke: 0, win: 0, loss: 0 };
+  for (const p of S.picks) { if (p.trig_ts || ["triggered", "win", "loss", "timeout"].includes(p.status)) c.broke++; if (p.status === "win") c.win++; if (p.status === "loss") c.loss++; }
   const last = S.feed[S.feed.length - 1];
   const now = simNow();
   const next = (S.calendar?.macro || []).filter((e) => Date.parse(e.ts) > now).sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts))[0];
   const cell = (k, v, s) => `<div class="ctx"><div class="lvl-k">${k}</div><div class="ctx-v">${v}</div><div class="ctx-s">${s}</div></div>`;
   $("#ctx-grid").innerHTML =
-    cell("Setups", S.picks.length, S.picks.length ? `${c.triggered} triggered · ${c.win} at target` : "scan at 9:36 ET") +
+    cell("Setups", S.picks.length, S.picks.length ? `${c.broke} broke out · ${c.win} at target · ${c.loss} stopped` : "scan at 9:36 ET") +
     cell("Focus", esc(S.focus || "—"), S.detail?.options ? "chain + gamma loaded" : S.focus ? "loading chain" : "pick one on the deck") +
     cell("Wire", S.feed.length, last ? `latest ${etTime(last.ts)} ET` : "connecting") +
     cell("Calendar", (S.calendar?.macro || []).length, next ? `next: ${esc(next.name)} ${etTime(next.ts)}` : "nothing else today");
@@ -1373,7 +1524,7 @@ function init() {
   const rig = $("#rig");
   let lastRig = "";
   World.init({
-    getState: () => ({ radar: S.radar, picks: S.picks, focus: S.focus, sectors: S.sectors, universe: S.universe, detail: S.detail }),
+    getState: () => ({ ...EXT.cityState(), focus: S.focus, sectors: S.sectors, universe: S.universe, detail: S.detail, tt: !!S.tt, gappers: (S.premarket?.gappers || []).map((g) => g.ticker) }),
     areaFor, blocked: blockedFor,
     anchors: deckAnchors,
     onNeuron: (t) => dive(t),
@@ -1382,10 +1533,15 @@ function init() {
     onRoam: (sec) => roamTo(sec),
     tipHtml: (d) => {
       if (d.kind === "low" || d.kind === "index") {
-        return `<b>${esc(d.ticker)}</b> · ${esc(d.sector === "INDEX" ? "index ETF" : d.sector.toLowerCase())}<br>${d.kind === "index" ? "No breakout setup today" : "Didn't pass today's filters"}<div class="tip-go">Click to go inside</div>`;
+        return `<b>${esc(d.ticker)}</b> · ${esc(d.sector === "INDEX" ? "index ETF" : d.sector.toLowerCase())}<br>${d.kind === "index" ? "No breakout setup today" : "Didn't pass today's filters"}${EXT.holo(d.ticker)}<div class="tip-go">Click to go inside</div>`;
       }
-      const p = pickOf(d.ticker);
-      return `<b>${esc(d.ticker)}</b> · ${d.dir > 0 ? "calls" : "puts"} · #${d.rank}<br>Certainty ${d.certainty == null ? "—" : pct(d.certainty, 0)} (taller = higher)${d.rvol != null ? ` · volume ${d.rvol.toFixed(1)}×` : ""}${p ? `<br>${STATUS[p.status]}` : ""}<div class="tip-go">Click to go inside</div>`;
+      if (S.tt) {
+        const tp = S.tt.picks.find((x) => x.ticker === d.ticker);
+        return `<b>${esc(d.ticker)}</b> · ${d.dir > 0 ? "calls" : "puts"} · #${d.rank} on ${esc(longDate(S.tt.d))}${tp ? `<br>${STATUS[tp.status]}${tp.status === "no_trigger" ? "" : ` · ${rr(tp.r_now)}`}` : ""}<div class="tip-go">Click to go inside</div>`;
+      }
+      const p = trackedOf(d.ticker);
+      const w = (S.watch || []).find((x) => x.ticker === d.ticker);
+      return `<b>${esc(d.ticker)}</b> · ${d.dir > 0 ? "calls" : "puts"}${w ? " · on your watchlist" : ` · #${d.rank}`}<br>Certainty ${d.certainty == null ? "—" : pct(d.certainty, 0)} (taller = higher)${d.rvol != null ? ` · volume ${d.rvol.toFixed(1)}×` : ""}${p ? `<br>${STATUS[p.status]}` : ""}${EXT.holo(d.ticker)}<div class="tip-go">Click to go inside</div>`;
     },
     onFrame: (t, dt, P) => {
       stepScenes(dt);
@@ -1426,7 +1582,7 @@ function init() {
   document.addEventListener("click", (ev) => {
     const el = ev.target.closest("[data-dive],[data-go],[data-sector],[data-back],[data-t],[data-q],[data-copy],[data-hday],[data-hstep],[data-hask]");
     if (!el) return;
-    if (el.dataset.hday) { H.sel = el.dataset.hday; renderHistDay(); return; }
+    if (el.dataset.hday) { H.sel = el.dataset.hday; if (EXT.hist === "mine") EXT.histTab("day"); else renderHistDay(); return; }
     if (el.dataset.hstep) { stepHistory(+el.dataset.hstep); return; }
     if (el.hasAttribute("data-hask")) { askAboutDay(); return; }
     if (el.dataset.dive) { dive(el.dataset.dive); return; }
@@ -1483,6 +1639,7 @@ function init() {
       else { if (route.page !== "jarvis") go({ page: "jarvis" }); input.focus(); }
     } else if (ev.key === "Escape") back();
     else if (ev.key === "v" || ev.key === "V") post("/api/voice", { on: !S.voice?.on });
+    else if (ev.key === "0") go({ page: "premarket" });
     else if (ev.key === "1") go({ page: "jarvis" });
     else if (ev.key === "2") go({ page: "command" });
     else if (ev.key === "3") go({ page: "wire" });
@@ -1497,6 +1654,7 @@ function init() {
       if (route.page === "ticker") dive(t); else setFocus(t);
     }
   });
+  EXT.init();
   connect();
 }
 

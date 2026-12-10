@@ -82,6 +82,20 @@ TARGET_OR_MULTIPLE = 0.5          # target = breakout level +/- 0.5x the opening
 # Stop = middle of the opening range, so the target equals the stop distance (1:1, 1R).
 # Out-of-sample research (research/): 1:1 gives the highest honest hit rate, ~50-55% for the top 5.
 
+# Exits after target (research/regimes.py, 2026-12-10, top 10, chosen 2023-12..2025-12, judged on the
+# last 12 months): selling half at 1R, moving the stop to breakeven and letting the rest run to 2R
+# (or the flat time) averaged +0.064R vs +0.054R for the plain 1:1 exit out of sample (+0.079 vs
+# +0.051 in sample). Hit rate is the same 50%; the gain is small and within noise, but never worse.
+SCALE_OUT = True
+RUNNER_R = 2.0                    # the runner's target, in R
+
+# Options liquidity gate (live 9:35-16:00 ET only): picks whose suggested contract fails are skipped
+# and the next setup moves up.
+OPT_MAX_SPREAD_PCT = 0.10         # (ask - bid) / mid
+OPT_IDEAL_SPREAD_PCT = 0.05
+OPT_MIN_OI = 500             # open interest OR today's volume (Yahoo OI is a day old)
+OPT_MAX_ASK = 3.00
+
 HISTORY_YEARS = 3    # Alpaca history used for certainty (see history.py)
 
 TOP_N = 10           # how many setups to show
@@ -105,3 +119,19 @@ WIDE_OR_ATR = 0.6     # opening range already > 60% of a normal day's range...
 PENALTY_WIDE_OR = 0.5
 TINY_OR_ATR = 0.05    # opening range < 5% of a normal day's range...
 PENALTY_TINY_OR = 0.3
+
+# ---- Extra strategies and budget mode (tested in research/VARIANTS.md; see strategies.py)
+STRAT_EARNINGS = True     # earnings day, gap of 1+ ATR, 3x opening volume, 5-minute range, first candle's side
+EARN_GAP_ATR = 1.0
+EARN_MIN_RVOL = 3.0
+STRAT_INDEX = True        # SPY and IWM, 30-minute range, whichever side breaks first
+INDEX_LEGS = [("SPY", 30), ("IWM", 30)]
+STRAT_FDA = True          # biotech 8-K (FDA decision or trial readout) + 4%+ gap: 5-minute range with the gap
+FDA_MIN_GAP = 0.04
+FDA_MIN_PRICE = 3.0
+FDA_MIN_DOLLAR_VOL = 5e6  # 20-day average dollar volume
+FDA_MAX_TICKERS = 40      # filings checked per morning
+BUDGET_ON = True          # count trades against a daily budget; only budget setups get voice and phone alerts
+DAILY_BUDGET = 800.0      # dollars of premium a day
+MAX_TRADES = 3            # trades a day; each gets DAILY_BUDGET / MAX_TRADES
+# The budget trades are the day's top MAX_TRADES setups by tested edge (strategies.top_key; research/top3.py).

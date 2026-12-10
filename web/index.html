@@ -23,6 +23,10 @@
   <symbol id="i-clear" viewBox="0 0 20 20"><path d="M4 6h12M8 6V4h4v2M6 6l.8 10h6.4L14 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/></symbol>
   <symbol id="i-back" viewBox="0 0 20 20"><path d="M12 4.5L6.5 10l5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-dive" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="10" cy="10" r="2.4" fill="currentColor"/><path d="M10 1.5v2.5M10 16v2.5M1.5 10H4M16 10h2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.4l2.9 2.9 6.1-6.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M4.7 15.3l1.6-1.6M13.7 6.3l1.6-1.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-search" viewBox="0 0 20 20"><circle cx="8.8" cy="8.8" r="5.3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12.8 12.8l4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 20 20"><path d="M4 10h11M10.5 5.5L15 10l-4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </svg>
 
@@ -36,6 +40,7 @@
   </div>
   <nav class="nav" id="nav" aria-label="Pages">
     <span class="nav-ind" id="nav-ind" aria-hidden="true"></span>
+    <button data-go="premarket">Pre&#8209;mkt</button>
     <button data-go="jarvis">Jarvis</button>
     <button data-go="command" aria-current="page">Deck</button>
     <button data-go="wire">Wire</button>
@@ -46,8 +51,16 @@
     <span class="phase-label" id="phase-label">—</span>
     <span class="phase-count"><span id="phase-until-label"></span> <span class="num" id="phase-count"></span></span>
   </div>
+  <button class="wx" id="weather-chip" type="button" data-go="jarvis" hidden></button>
   <div class="strip" id="strip" aria-label="Market"></div>
+  <div class="health" id="health" aria-label="Data freshness"></div>
   <div class="clock num" id="clock">--:--:--</div>
+  <button class="kbar-btn" id="kbar-btn" type="button" aria-label="Search tickers, pages and commands" title="Search (⌘K)">
+    <svg><use href="#i-search"/></svg><kbd>⌘K</kbd>
+  </button>
+  <button class="icon-btn" id="settings-btn" type="button" aria-label="Settings" title="Settings">
+    <svg><use href="#i-gear"/></svg>
+  </button>
   <button class="icon-btn" id="voice-btn" aria-pressed="true" aria-label="Voice alerts" title="Voice alerts (V)">
     <svg><use href="#i-speaker"/></svg>
   </button>
@@ -162,13 +175,36 @@
         <div class="hud-tl stat" id="hist-stat"></div>
         <div class="hud-tr stat right" id="hist-recent"></div>
         <div class="hud-center" id="hist-msg"></div>
+        <div class="hud-bc tt-note" id="tt-note" hidden></div>
       </div>
       <div class="slab hist-pat" data-d="0.86" data-base="rotateX(7deg)" style="transform-origin:50% 100%">
         <div class="panel-head"><h2>What holds across every day</h2><span class="head-note" id="hist-pat-note"></span></div>
         <div class="hist-pat-grid" id="hist-pat"></div>
       </div>
       <div class="slab hist-day" data-d="1.12" data-base="rotateY(-7deg)" style="transform-origin:0% 50%">
+        <div class="panel-head"><div class="tabs" role="tablist" id="hist-tabs">
+          <button role="tab" data-ht="day" aria-selected="true">Backtest day</button>
+          <button role="tab" data-ht="mine" aria-selected="false">Your trades</button>
+        </div></div>
         <div class="focus-scroll" id="hist-day"></div>
+      </div>
+    </section>
+
+    <!-- PRE-MARKET: gappers, the calendar and overnight headlines, 4:00 to 9:30 ET -->
+    <section class="scene" data-scene="premarket" aria-label="Pre-market">
+      <div class="slab pm-gap" data-d="1.06" data-base="rotateY(8deg)" style="transform-origin:100% 50%">
+        <div class="panel-head"><h2>Gappers</h2><span class="head-note" id="pm-note"></span></div>
+        <div class="pm-sub" id="pm-sub">Gaps vs yesterday's close, before 9:30</div>
+        <div class="focus-scroll" id="pm-gappers"></div>
+      </div>
+      <div class="brain-slot hud" data-d="0.7">
+        <div class="hud-tl"><h2>Pre-market</h2><div class="core-sub">What's moving before the bell. Click a gapper to go inside.</div></div>
+      </div>
+      <div class="slab pm-side" data-d="1.12" data-base="rotateY(-7deg)" style="transform-origin:0% 50%">
+        <div class="panel-head"><h2>Today</h2></div>
+        <div class="pm-cal" id="pm-cal"></div>
+        <div class="panel-head sub"><h2>Overnight wire</h2><span class="head-note">headlines on the gappers</span></div>
+        <ol class="feed-list pm-news" id="pm-news"></ol>
       </div>
     </section>
 
@@ -177,6 +213,10 @@
       <div class="brain-slot hud" data-d="0.7">
         <div class="hud-tl"><h2>Jarvis</h2><div class="core-sub" id="jarvis-model"></div></div>
         <div class="hud-center jarvis-state" id="jarvis-state"></div>
+      </div>
+      <div class="slab jarvis-day" data-d="1.06" data-base="rotateY(7deg)" style="transform-origin:100% 50%">
+        <div class="panel-head"><h2>Today's read</h2><span class="head-note">regime · playbook · recap</span></div>
+        <div class="focus-scroll" id="jarvis-day"></div>
       </div>
       <div class="slab jarvis-ctx" data-d="1.1" data-base="rotateX(8deg)" style="transform-origin:50% 100%">
         <div class="panel-head"><h2>What Jarvis sees</h2></div>
@@ -206,7 +246,23 @@
 <div class="rib-tip" id="rib-tip" hidden></div>
 <div class="core-tip" id="radar-tip" hidden></div>
 
+<div class="set-wrap" id="settings" hidden>
+  <form class="set-panel slab" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="set-title">
+    <div class="panel-head"><h2 id="set-title">Settings</h2><button class="icon-btn small" type="button" data-set-close aria-label="Close settings" style="margin-left:auto"><svg><use href="#i-x"/></svg></button></div>
+    <div class="set-body"></div>
+    <div class="set-foot"><button class="text-btn" type="button" data-set-close>Cancel</button><button class="dive-btn" type="submit">Save</button></div>
+  </form>
+</div>
+
+<div class="kbar" id="kbar" hidden>
+  <div class="kbar-box slab" role="dialog" aria-modal="true" aria-label="Search">
+    <div class="kbar-in"><svg aria-hidden="true"><use href="#i-search"/></svg><input id="kbar-input" placeholder="Ticker, page, or ask Jarvis..." autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="kbar-list"><kbd>esc</kbd></div>
+    <ul class="kbar-list" id="kbar-list" role="listbox"></ul>
+  </div>
+</div>
+
 <script src="/city.js"></script>
+<script src="/ext.js"></script>
 <script src="/hud.js"></script>
 </body>
 </html>

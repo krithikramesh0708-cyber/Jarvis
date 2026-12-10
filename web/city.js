@@ -229,8 +229,11 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
   };
   const V = { eye: [0, 0, 0], fwd: [0, 0, -1], right: [1, 0, 0], up: [0, 1, 0], f: 500, cx: 0, cy: 0, dist: 30, near: 0.1, far: 80, vp: new Float32Array(16) };
   const T = { sx: 0, sy: 0, z: 0, s: 1 };
-  const PASSIVE = new Set(["wire", "history"]);  // pages where the city is scenery, not a control
+  const PASSIVE = new Set(["wire", "history", "premarket"]);  // pages where the city is scenery, not a control
   const FOG_C = new Float32Array([0.011, 0.036, 0.052]);
+  // market-mood sky: the fog/haze colour eases toward this over ~2 s
+  const SKY = { calm: [0.011, 0.036, 0.052], storm: [0.008, 0.047, 0.040] };
+  const FOG_T = new Float32Array(FOG_C);
 
   function proj(x, y, z) {
     const d = [x - V.eye[0], y - V.eye[1], z - V.eye[2]];
@@ -704,6 +707,7 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
     switch (route.page) {
       case "wire":
       case "history":
+      case "premarket":
         CAM.rp.set(Math.min(a.w * 0.4, a.h * 0.44)); CAM.dim.set(0.6); G.auto = 0.03;
         if (!keep) { CAM.zoom.set(1); CAM.tx.set(0); CAM.ty.set(0); CAM.tz.set(0); CAM.el.set(0.55); }
         break;
@@ -866,6 +870,7 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
   }
 
   function draw(t, dt) {
+    { const k = Math.min(1, dt * 1.6); for (let i = 0; i < 3; i++) FOG_C[i] += (FOG_T[i] - FOG_C[i]) * k; }
     const now = performance.now(), time = (now - G.t0) / 1000;
     updateCamera(dt, t);
     updateData(now, dt);
@@ -1094,6 +1099,8 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
     if (page === "command") { if (st.focus) want.add(st.focus); }
     else if (page === "sector") { for (const b of G.bld) if (b.sector === G.route.sector && (b.kind === "pick" || b.kind === "cand" || (b.kind === "index" && G.route.sector === "INDEX"))) want.add(b.ticker); }
     else if (page === "jarvis") { (st.picks || []).slice(0, 6).forEach((p) => want.add(p.ticker)); }
+    else if (page === "history" && st.tt) { (st.picks || []).forEach((p) => want.add(p.ticker)); }
+    else if (page === "premarket") { (st.gappers || []).slice(0, 8).forEach((t) => want.add(t)); }
     if (G.hover && page !== "ticker" && !PASSIVE.has(page)) want.add(G.hover.ticker);
     return want;
   }
@@ -1329,6 +1336,7 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
     if (G.shocks.length > 12) G.shocks.shift();
   }
   function mood(m) { G.mood = m; }
+  function weather(kind) { FOG_T.set(SKY[kind] || SKY.calm); }
   function measure() { G.area = G.opts.areaFor(G.route); G.blocked = G.opts.blocked ? G.opts.blocked(G.route) : []; }
   function look(ticker) {
     if (G.route.page !== "command") return;
@@ -1377,7 +1385,7 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
   }
 
   window.World = {
-    init, sync, view, event, mood, measure, look, P,
+    init, sync, view, event, mood, weather, measure, look, P,
     relayout: layout,
     get busy() { return CAM.zoom.busy || CAM.cx.busy || CAM.tx.busy; },
   };
