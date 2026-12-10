@@ -1168,3 +1168,19 @@ body.scrubbing, body.scrubbing * { cursor: ew-resize !important; user-select: no
 .t3-odds span { font-size: 10.5px; color: var(--text-2); }
 .t3-odds small { font-size: 9.5px; color: var(--text-3); }
 .t3-note { margin-top: 7px; font-size: 11px; line-height: 1.45; color: var(--text-3); }
+
+/* ------------------------------------------------------------------ city switcher: one city per strategy */
+.hud-tc { top: 2px; left: 50%; transform: translateX(-50%); }
+.worlds { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--edge); border-radius: 999px; background: rgba(3, 9, 14, 0.62); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); pointer-events: auto; }
+.worlds:empty { display: none; }
+.wd { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px 5px 9px; border: 0; border-radius: 999px; background: transparent; color: var(--text-2); font: 500 11.5px/1 var(--ui); white-space: nowrap; cursor: pointer; transition: background-color 160ms ease, color 160ms ease, transform 160ms var(--ease-out); }
+.wd i { width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--wc)); box-shadow: 0 0 8px rgba(var(--wc), 0.8); opacity: 0.55; transition: opacity 160ms ease; }
+.wd .n { font-family: var(--num); font-size: 10.5px; color: var(--text-3); }
+.wd[aria-pressed="true"] { background: rgba(var(--wc), 0.14); color: var(--white-hot); }
+.wd[aria-pressed="true"] i { opacity: 1; }
+.wd[aria-pressed="true"] .n { color: rgb(var(--wc)); }
+.wd:active { transform: scale(0.97); }
+.wd:focus-visible { outline: 1px solid rgb(var(--wc)); outline-offset: 1px; }
+@media (hover: hover) and (pointer: fine) { .wd:hover { background: rgba(var(--wc), 0.09); color: var(--text); } .wd:hover i { opacity: 1; } }
+.worlds.flying .wd { pointer-events: none; }
+@media (max-width: 1180px) { .wd { padding: 5px 8px 5px 7px; gap: 5px; } .wd .n { display: none; } }

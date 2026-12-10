@@ -377,6 +377,7 @@ function connect() {
     if (d.watch) S.watch = d.watch;
     if (d.strats) S.strats = d.strats;
     if (d.strat_state) S.strat_state = d.strat_state;
+    if (d.earn_cal) S.earn_cal = d.earn_cal;
     if (d.radar || d.watch) { if (d.radar) S.radar = d.radar; World.sync(); }
     if (d.focus && !S.focus) setFocus(d.focus, false);
     renderPicks(); renderRadarOverlay(); renderFocus(); renderSuggestions(); renderCtx();
@@ -397,6 +398,8 @@ function connect() {
     S.strats = d.strats || [];
     if (d.state) S.strat_state = d.state;
     if (d.budget) S.budget = d.budget;
+    if (d.earn_cal) S.earn_cal = d.earn_cal;
+    World.sync(); renderWorlds();
     renderPicks(); renderCtx(); EXT.renderJarvisDay();
     if (trackedOf(S.focus)) renderFocus();
   });
@@ -409,7 +412,7 @@ function connect() {
     if (p.ticker === S.focus) renderFocus();
   });
   on("strip", (s) => { S.strip = s; renderStrip(); });
-  on("feed", (item) => addFeedItem(item));
+  on("feed", (item) => { addFeedItem(item); if (item.tickers?.length && World.world === "news") World.sync(); });
   on("history", () => { S.history_ready = true; if (route.page === "history") loadHistory(true); else H.data = null; });
   on("detail", (d) => { if (d.ticker === S.focus && S.detail) { S.detail.options = d.options; renderFocus(); } });
   on("sources", (s) => { S.sources = s; renderSources(); });
@@ -618,7 +621,25 @@ function renderToday() {
 
 /* ================================================================ deck: hud around the brain */
 
+/* one city per strategy: the switcher across the top of the deck */
+function worldCounts() {
+  const strats = S.strats || [], n = (k) => strats.filter((p) => p.strategy === k).length;
+  const uni = new Set(Object.values(S.universe || {}).flat()), seen = new Set();
+  for (const it of S.feed || []) for (const t of it.tickers || []) if (uni.has(t)) seen.add(t);
+  return { scan: S.radar.length, earnings: n("earnings") + S.picks.filter((p) => p.strategy === "earnings").length, fda: n("fda"), index: n("index30"), news: seen.size };
+}
+const WORLD_TIP = { scan: "Every candidate from the 9:36 scan", earnings: "Earnings-gap setups and this fortnight's reports", fda: "FDA and trial-result setups and today's biotech filings",
+  index: "SPY and IWM 30-minute range setups", news: "Stocks in today's headlines (not a tested strategy)" };
+function renderWorlds(leaving = null) {
+  const el = $("#worlds");
+  if (!el || !World.worlds) return;
+  const cur = leaving || World.world, c = worldCounts();
+  el.classList.toggle("flying", !!leaving);
+  el.innerHTML = Object.entries(World.worlds).map(([k, w]) => `<button type="button" class="wd" data-world="${k}" style="--wc:${w.color}" aria-pressed="${k === cur}" title="${esc(w.name)}: ${esc(WORLD_TIP[k])}"><i></i>${esc(w.short)}<span class="n">${c[k] ?? 0}</span></button>`).join("");
+}
+
 function renderRadarOverlay() {
+  renderWorlds();
   const sc = S.scan || {};
   $("#core-stat").innerHTML = sc.status === "done"
     ? `<div class="stat-k">Skyline</div><div class="stat-v"><b>${S.radar.length}</b><span>candidates</span></div><div class="stat-s">of ${sc.seen} stocks · scanned ${etTime(sc.at)} ET</div>`
@@ -1524,7 +1545,9 @@ function init() {
   const rig = $("#rig");
   let lastRig = "";
   World.init({
-    getState: () => ({ ...EXT.cityState(), focus: S.focus, sectors: S.sectors, universe: S.universe, detail: S.detail, tt: !!S.tt, gappers: (S.premarket?.gappers || []).map((g) => g.ticker) }),
+    getState: () => ({ ...EXT.cityState(), focus: S.focus, sectors: S.sectors, universe: S.universe, detail: S.detail, tt: !!S.tt, gappers: (S.premarket?.gappers || []).map((g) => g.ticker),
+      strats: S.strats || [], fskip: S.strat_state?.skipped || [], feed: S.feed, earn_cal: S.earn_cal || [] }),
+    onWorld: (id, phase) => renderWorlds(phase === "leaving" ? id : null),
     areaFor, blocked: blockedFor,
     anchors: deckAnchors,
     onNeuron: (t) => dive(t),
@@ -1532,6 +1555,10 @@ function init() {
     onBack: () => back(),
     onRoam: (sec) => roamTo(sec),
     tipHtml: (d) => {
+      if (d.world && d.world !== "scan" && !S.tt) {
+        const p = trackedOf(d.ticker);
+        return `<b>${esc(d.ticker)}</b>${p && p.dir ? ` · ${p.dir > 0 ? "calls" : "puts"}` : ""}${d.note ? `<br>${esc(d.note)}` : ""}${p && (d.kind === "pick" || (p.strategy && d.note && /setup/.test(d.note))) ? `<br>${STATUS[p.status] || ""}` : ""}${EXT.holo(d.ticker)}<div class="tip-go">Click to go inside</div>`;
+      }
       if (d.kind === "low" || d.kind === "index") {
         return `<b>${esc(d.ticker)}</b> · ${esc(d.sector === "INDEX" ? "index ETF" : d.sector.toLowerCase())}<br>${d.kind === "index" ? "No breakout setup today" : "Didn't pass today's filters"}${EXT.holo(d.ticker)}<div class="tip-go">Click to go inside</div>`;
       }
@@ -1580,6 +1607,8 @@ function init() {
   requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove("boot")));
 
   document.addEventListener("click", (ev) => {
+    const wd = ev.target.closest(".wd[data-world]");
+    if (wd) { if (wd.dataset.world !== World.world && !World.flying) { World.fly(wd.dataset.world); renderWorlds(wd.dataset.world); } return; }
     const el = ev.target.closest("[data-dive],[data-go],[data-sector],[data-back],[data-t],[data-q],[data-copy],[data-hday],[data-hstep],[data-hask]");
     if (!el) return;
     if (el.dataset.hday) { H.sel = el.dataset.hday; if (EXT.hist === "mine") EXT.histTab("day"); else renderHistDay(); return; }

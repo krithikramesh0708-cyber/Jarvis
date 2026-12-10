@@ -27,7 +27,8 @@ float rD(vec2 p){float dz=${F4(RIV.b * RIV.f1)}*cos(${F4(RIV.f1)}*p.x+${F4(RIV.p
   /* ------------------------------------------------------------ springs and pointer parallax */
   class Spring {
     constructor(v, k = 22, c = 9.5) { this.v = v; this.t = v; this.vel = 0; this.k = k; this.c = c; }
-    step(dt) { const a = (this.t - this.v) * this.k - this.vel * this.c; this.vel += a * dt; this.v += this.vel * dt; }
+    // real elapsed time in small sub-steps, so motion keeps its speed when frames drop
+    step(dt) { while (dt > 1e-6) { const h = Math.min(dt, 1 / 90); const a = (this.t - this.v) * this.k - this.vel * this.c; this.vel += a * h; this.v += this.vel * h; dt -= h; } }
     set(t) { this.t = t; }
     snap(t) { this.v = this.t = t; this.vel = 0; }
     get busy() { return Math.abs(this.t - this.v) > 0.002 || Math.abs(this.vel) > 0.002; }
@@ -37,8 +38,10 @@ float rD(vec2 p){float dz=${F4(RIV.b * RIV.f1)}*cos(${F4(RIV.f1)}*p.x+${F4(RIV.p
   document.documentElement.addEventListener("pointerleave", () => { P.tx = 0; P.ty = 0; });
   function stepParallax(dt) {
     if (reduced) return;
-    const ax = (P.tx - P.x) * 34 - P.vx * 10.5, ay = (P.ty - P.y) * 34 - P.vy * 10.5;
-    P.vx += ax * dt; P.vy += ay * dt; P.x += P.vx * dt; P.y += P.vy * dt;
+    while (dt > 1e-6) {
+      const h = Math.min(dt, 1 / 90), ax = (P.tx - P.x) * 34 - P.vx * 10.5, ay = (P.ty - P.y) * 34 - P.vy * 10.5;
+      P.vx += ax * h; P.vy += ay * h; P.x += P.vx * h; P.y += P.vy * h; dt -= h;
+    }
   }
 
   function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967295; }
@@ -60,19 +63,20 @@ float rD(vec2 p){float dz=${F4(RIV.b * RIV.f1)}*cos(${F4(RIV.f1)}*p.x+${F4(RIV.p
 
   /* ------------------------------------------------------------ shaders */
   const HEAD = "#version 300 es\nprecision highp float;\nprecision highp int;\n";
-  const PAL = `const vec3 CY=vec3(.37,.906,1.);const vec3 ICE=vec3(.91,.98,1.);const vec3 AMB=vec3(1.,.71,.28);const vec3 MINT=vec3(.31,.94,.66);const vec3 CORAL=vec3(1.,.42,.42);`;
+  const PAL = `\nuniform vec3 uCY;uniform vec3 uICE;\n#define CY uCY\n#define ICE uICE\nconst vec3 AMB=vec3(1.,.71,.28);const vec3 MINT=vec3(.31,.94,.66);const vec3 CORAL=vec3(1.,.42,.42);\n`;
   const FULL_VS = HEAD + `out vec2 vUv;void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2))*2.-1.;vUv=p*.5+.5;gl_Position=vec4(p,0.,1.);}`;
 
   const BG_FS = HEAD + `in vec2 vUv;out vec4 o;uniform vec2 uC;uniform vec2 uRes;uniform float uR,uDim,uHz;uniform vec3 uFogC;
-void main(){vec2 d=(vUv-uC)*uRes;float r=length(d)/uR;vec3 c=vec3(.006,.012,.019);
-c+=vec3(.01,.045,.066)*exp(-r*r*.7)*uDim;
+void main(){vec2 d=(vUv-uC)*uRes;float r=length(d)/uR;vec3 c=uFogC*.45;
+c+=uFogC*1.25*exp(-r*r*.7)*uDim;
 float above=vUv.y-uHz;c=mix(c,uFogC*uDim,above<0.?1.:exp(-above*7.));
 c+=uFogC*1.3*exp(-abs(above)*55.)*uDim;
 o=vec4(c,1.);}`;
 
   const GND_VS = HEAD + `layout(location=0) in vec3 aPos;uniform mat4 uVP;out vec3 vP;void main(){vP=aPos;gl_Position=uVP*vec4(aPos,1.);}`;
   const GND_FS = HEAD + PAL + GLSL_RIVER + FOG + `in vec3 vP;out vec4 o;
-uniform float uTime,uDim,uScan;uniform vec4 uD[12];uniform vec4 uE[12];uniform int uND;uniform vec2 uPlaza;uniform vec4 uFocus;uniform vec4 uHov;uniform vec4 uShock[6];uniform vec3 uEye;
+uniform float uTime,uDim,uScan,uRiver,uStyle;uniform vec3 uLot;uniform vec4 uD[12];uniform vec4 uE[12];uniform int uND;uniform vec2 uPlaza;uniform vec4 uFocus;uniform vec4 uHov;uniform vec4 uShock[6];uniform vec3 uEye;
+float blvd(vec2 p){float r=length(p);float rg=abs(fract(r/3.2+.5)-.5)*3.2;float a=atan(p.y,p.x);float k=floor(a/.5235988+.5);return min(rg,r*abs(sin(a-k*.5235988)));}
 float ln(float d,float w){float fw=fwidth(d);return 1.-smoothstep(w,w+fw*1.5,d);}
 void main(){
  vec2 p=vP.xz;float r=length(p);
@@ -88,21 +92,27 @@ void main(){
  vec2 hw=mix(vec2(${F4(ROAD / 2)}),vec2(${F4(AVE / 2)}),ave);
  float st=max(1.-smoothstep(hw.x-.012,hw.x+.012,dl.x),1.-smoothstep(hw.y-.012,hw.y+.012,dl.y));
  st=max(st,1.-smoothstep(${F4(ROAD / 2)}-.012,${F4(ROAD / 2)}+.012,edge));
- vec3 lot=vec3(.008,.024,.036)+vec3(.006,.03,.045)*exp(-r*.13);
+ vec3 lot=uLot*(1.+1.15*exp(-r*.13));
  vec3 c=mix(lot,vec3(.003,.01,.017),st);
  float kerb=min(abs(dl.x-hw.x),abs(dl.y-hw.y));
  c+=CY*ln(kerb,.007)*.13*(1.-st*.6);
  c+=CY*(ave.x*ln(dl.x,.009)*step(.5,fract(q.y/.26))+ave.y*ln(dl.y,.009)*step(.5,fract(q.x/.26)))*.32;
  if(!plaza){c+=CY*ln(abs(edge-${F4(ROAD / 2)}),.01)*(.16+.6*hov)*vis;c+=CY*.035*hov*step(${F4(ROAD / 2)},edge);}
- float rv=rD(p);float water=1.-smoothstep(${F4(RIVER_W / 2)}-.02,${F4(RIVER_W / 2)}+.02,rv);
+ if(uStyle>.5&&uStyle<1.5)c+=CY*(ave.x*ln(dl.x,.011)+ave.y*ln(dl.y,.011))*.2*(1.-st*.3);
+ if(uStyle>1.5&&uStyle<2.5){vec2 hp=p/.62;vec2 r2=vec2(1.,1.7320508);vec2 a2=mod(hp,r2)-r2*.5;vec2 b2=mod(hp-r2*.5,r2)-r2*.5;vec2 gv=dot(a2,a2)<dot(b2,b2)?a2:b2;
+  float hx=max(dot(abs(gv),vec2(.5,.8660254)),abs(gv.x));c+=CY*ln(abs(.5-hx)*.62,.006)*.13*(1.-st);}
+ if(uStyle>2.5&&uStyle<3.5&&r>${F4(PLAZA + 0.35)}){float bv=blvd(p);float road=1.-smoothstep(.2,.24,bv);
+  c=mix(c,uLot*.45,road);c+=CY*ln(abs(bv-.22),.01)*.38;c+=ICE*ln(bv,.008)*.22*step(.5,fract((p.x+p.y)*1.4-uTime*.25));}
+ if(uStyle>3.5)c+=CY*ln(abs(fract(r*.22-uTime*.3)-.5)*4.5,.04)*.11*exp(-r*.06);
+ float rv=rD(p)+(1.-uRiver)*9.;float water=1.-smoothstep(${F4(RIVER_W / 2)}-.02,${F4(RIVER_W / 2)}+.02,rv);
  if(water>0.){vec3 wc=vec3(.002,.009,.018);
   wc+=CY*.05*(.5+.5*sin(p.x*6.+uTime*1.1+sin(p.y*4.+p.x)*2.))*(1.-rv/${F4(RIVER_W / 2)});
   wc+=ICE*.05*pow(.5+.5*sin(p.x*13.-uTime*.8+p.y*3.),12.);
   float br=max(ave.x*(1.-smoothstep(hw.x-.01,hw.x+.01,dl.x)),ave.y*(1.-smoothstep(hw.y-.01,hw.y+.01,dl.y)));
-  c=mix(c,mix(wc,vec3(.012,.035,.05),br),water);
+  c=mix(c,mix(wc,uLot*1.45,br),water);
   c+=CY*br*water*ln(min(abs(dl.x-hw.x),abs(dl.y-hw.y)),.006)*.5;}
- c+=CY*ln(abs(rv-${F4(RIVER_W / 2)}),.012)*.55;
- if(plaza){float m=max(abs(p.x),abs(p.y));vis=uPlaza.x;hov=uPlaza.y;c=vec3(.01,.03,.044);
+ c+=CY*ln(abs(rv-${F4(RIVER_W / 2)}),.012)*.55*uRiver;
+ if(plaza){float m=max(abs(p.x),abs(p.y));vis=uPlaza.x;hov=uPlaza.y;c=uLot*1.25;
   c+=CY*(ln(abs(m-${F4(PLAZA - 0.07)}),.012)*.6+ln(abs(r-.95),.008)*.3+ln(abs(r-.42),.01)*.5);
   c+=CY*ln(min(abs(p.x-p.y),abs(p.x+p.y))*.7071,.006)*.12*step(.55,r);c+=CY*.035*hov;}
  c*=mix(.32,1.,vis);
@@ -124,7 +134,7 @@ void main(){int id=int(aBid+.5);vA=texelFetch(uData,ivec2(id,0),0);vB=texelFetch
  vec3 p=aPos;p.y*=vB.y;vPos=p;vNrm=aNrm;vUvk=aUvk;
  bool xr=vA.w>.01;gl_Position=((uPass==0&&xr)||(uPass==1&&!xr)||vB.y<.002)?vec4(2.,2.,2.,1.):uVP*vec4(p,1.);}`;
   const BLD_FS = HEAD + PAL + `in vec3 vPos;in vec3 vNrm;in vec3 vUvk;flat in vec4 vA;flat in vec4 vB;
-uniform vec3 uEye;uniform float uTime,uDim,uGlow;out vec4 o;` + FOG + `
+uniform vec3 uEye,uGlass;uniform float uTime,uDim,uGlow;out vec4 o;` + FOG + `
 float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 void main(){
  float st=vA.x,hi=vA.y,vis=vA.z,xr=vA.w;
@@ -143,7 +153,7 @@ void main(){
  else if(st<9.5){wc=CY;wd=.8;}
  else{wc=mix(CY,ICE,.25)*.5;wd=.15;tint=-vec3(.007,.02,.03);}
  vec3 R=reflect(-V,N);float sky=clamp(R.y*.5+.5,0.,1.);
- vec3 glass=vec3(.018,.05,.075)+mix(vec3(.01,.03,.045),vec3(.08,.24,.32),sky*sky)*.42+tint;
+ vec3 glass=uGlass+mix(uGlass*.55,CY*.27,sky*sky)*.42+tint;
  vec3 c=glass;
  float win=0.;
  if(vUvk.z<.5){
@@ -221,7 +231,11 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
     lastInteract: -1e9, auto: 0.035, mood: "idle", glow: new Spring(1, 8, 5), wheelLock: 0,
     shocks: [], syncKey: "", nb: 0, data: null, dataW: 256, keepCam: false, roam: { sec: null, since: 0 },
     ladder: null, ladderKey: "", elev: new Spring(0, 12, 7), t0: performance.now(),
+    world: "scan", builtWorld: null, fly: null, info: { name: "", sub: "" }, card: null, sky: "calm",
+    css: { cyan: CSS.cyan, ice: CSS.ice },
   };
+  // the active city's colours, eased toward the target after each flight
+  const PALV = { cy: new Float32Array([0.37, 0.906, 1]), ice: new Float32Array([0.91, 0.98, 1]), lot: new Float32Array([0.008, 0.024, 0.036]), glass: new Float32Array([0.018, 0.05, 0.075]) };
   const CAM = {
     yaw: new Spring(0.55, 18, 8.5), el: new Spring(0.62, 18, 8.5), zoom: new Spring(1.7, 14, 7.5),
     tx: new Spring(0, 16, 8), ty: new Spring(0, 16, 8), tz: new Spring(0, 16, 8),
@@ -385,6 +399,155 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
     (h) => [{ poly: POLY.hex, y0: 0, y1: h, s0: 0.86, s1: 0.86, r0: 0, r1: 0.55, steps: 4 }],
   ];
 
+  /* ------------------------------------------------------------ one city per strategy */
+  // Dome from stacked rings: y0..y1 of the building, radius s at the base.
+  const dome = (y0, y1, s = 1, n = 6) => Array.from({ length: n }, (_, i) => {
+    const a0 = (i / n) * (Math.PI / 2), a1 = ((i + 1) / n) * (Math.PI / 2);
+    return { poly: POLY.cyl, y0: y0 + Math.sin(a0) * (y1 - y0), y1: y0 + Math.sin(a1) * (y1 - y0), s0: Math.cos(a0) * s, s1: Math.max(0.02, Math.cos(a1) * s), cap: false };
+  });
+  const colonnade = (y0, y1, rad, k, thick = 0.07) => Array.from({ length: k }, (_, i) => {
+    const a = (i / k) * TAU, ox = Math.cos(a) * rad, oz = Math.sin(a) * rad;
+    return { poly: POLY.oct, y0, y1, s0: thick, s1: thick, ox0: ox, ox1: ox, oz0: oz, oz1: oz, cap: false };
+  });
+  Object.assign(ARCH, {
+    // earnings: art-deco setbacks and spires
+    deco: (h) => [
+      { poly: POLY.sq, y0: 0, y1: 0.5 * h, s0: 1, s1: 1 }, { poly: POLY.sq, y0: 0.5 * h, y1: 0.67 * h, s0: 0.8, s1: 0.8 },
+      { poly: POLY.sq, y0: 0.67 * h, y1: 0.79 * h, s0: 0.62, s1: 0.62 }, { poly: POLY.oct, y0: 0.79 * h, y1: 0.87 * h, s0: 0.46, s1: 0.4 },
+      { poly: POLY.oct, y0: 0.87 * h, y1: 1.08 * h, s0: 0.2, s1: 0.015, cap: false },
+    ],
+    sunburst: (h) => [
+      { poly: POLY.sq, y0: 0, y1: 0.62 * h, s0: 1, s1: 0.94 }, { poly: POLY.sq, y0: 0.62 * h, y1: 0.69 * h, s0: 0.82, s1: 0.82 },
+      ...[0, 1, 2, 3].map((i) => ({ poly: POLY.oct, y0: (0.69 + i * 0.055) * h, y1: (0.74 + i * 0.055) * h, s0: 0.7 - i * 0.13, s1: 0.6 - i * 0.13 })),
+      { poly: POLY.hex, y0: 0.91 * h, y1: 1.12 * h, s0: 0.1, s1: 0.01, cap: false },
+    ],
+    bank: (h) => [{ poly: POLY.rect, y0: 0, y1: 0.86 * h, s0: 1, s1: 1 }, { poly: POLY.rect, y0: 0.86 * h, y1: h, s0: 1, s1: 0.62 }],
+    // FDA: a double-helix tower, domes, labs
+    helix: (h) => {
+      const turns = TAU * 1.25, out = [{ poly: POLY.cyl, y0: 0, y1: 0.1 * h, s0: 1.08, s1: 1.02 }];
+      for (const ox of [-0.44, 0.44]) out.push({ poly: POLY.hex, y0: 0, y1: h, s0: 0.34, s1: 0.28, ox0: ox, ox1: ox, r0: 0, r1: turns, steps: 30 });
+      for (let k = 1; k < 9; k++) { const y = (k / 9) * h, r = turns * (k / 9); out.push({ poly: rect(0.46, 0.05), y0: y, y1: y + 0.025 * h, r0: r, r1: r, capBot: true }); }
+      out.push({ poly: POLY.hex, y0: h, y1: h * 1.08, s0: 0.14, s1: 0.02, cap: false });
+      return out;
+    },
+    biodome: (h) => [{ poly: POLY.cyl, y0: 0, y1: 0.42 * h, s0: 1, s1: 1 }, ...dome(0.42 * h, h, 1)],
+    lab: (h) => [{ poly: POLY.rect, y0: 0, y1: 0.62 * h }, { poly: POLY.sq, y0: 0.62 * h, y1: h, s0: 0.42, s1: 0.42, ox0: 0.36, ox1: 0.36 }],
+    greenhouse: (h) => [{ poly: POLY.hex, y0: 0, y1: 0.5 * h }, { poly: POLY.hex, y0: 0.5 * h, y1: h, s0: 1, s1: 0.16, cap: false }],
+    // index: monuments
+    rotunda: (h) => [
+      { poly: POLY.cyl, y0: 0, y1: 0.1 * h, s0: 1.12, s1: 1.08 }, ...colonnade(0.1 * h, 0.48 * h, 0.9, 12),
+      { poly: POLY.cyl, y0: 0.1 * h, y1: 0.48 * h, s0: 0.72, s1: 0.72 }, { poly: POLY.cyl, y0: 0.48 * h, y1: 0.55 * h, s0: 1.04, s1: 1.0, capBot: true },
+      ...dome(0.55 * h, 0.9 * h, 0.86), { poly: POLY.cyl, y0: 0.88 * h, y1: 0.96 * h, s0: 0.14, s1: 0.12 }, { poly: POLY.hex, y0: 0.96 * h, y1: h, s0: 0.08, s1: 0.01, cap: false },
+    ],
+    temple: (h) => {
+      const out = [{ poly: rect(1.1, 0.72), y0: 0, y1: 0.14 * h }];
+      for (let i = 0; i < 6; i++) for (const oz of [-0.55, 0.55]) { const ox = -0.85 + i * 0.34; out.push({ poly: POLY.oct, y0: 0.14 * h, y1: 0.74 * h, s0: 0.08, s1: 0.08, ox0: ox, ox1: ox, oz0: oz, oz1: oz, cap: false }); }
+      out.push({ poly: rect(0.9, 0.42), y0: 0.14 * h, y1: 0.74 * h, s0: 1, s1: 1 }, { poly: rect(1.08, 0.7), y0: 0.74 * h, y1: 0.86 * h, capBot: true }, { poly: rect(1.08, 0.7), y0: 0.86 * h, y1: h, s0: 1, s1: 0.08, cap: false });
+      return out;
+    },
+    // news: broadcast masts and screen towers
+    mast: (h) => [
+      { poly: POLY.hex, y0: 0, y1: 0.3 * h, s0: 0.6, s1: 0.42 }, { poly: POLY.hex, y0: 0.3 * h, y1: h, s0: 0.2, s1: 0.06 },
+      { poly: POLY.cyl, y0: 0.46 * h, y1: 0.5 * h, s0: 0.78, s1: 0.78, capBot: true }, { poly: POLY.cyl, y0: 0.64 * h, y1: 0.665 * h, s0: 0.54, s1: 0.54, capBot: true },
+      { poly: POLY.cyl, y0: 0.8 * h, y1: 0.815 * h, s0: 0.36, s1: 0.36, capBot: true }, { poly: POLY.hex, y0: h, y1: 1.12 * h, s0: 0.05, s1: 0.01, cap: false },
+    ],
+    billboard: (h) => [{ poly: POLY.sq, y0: 0, y1: 0.72 * h, s0: 0.78, s1: 0.78 }, { poly: rect(1.25, 0.07), y0: 0.72 * h, y1: h, capBot: true }],
+    screenwall: (h) => [{ poly: rect(1, 0.26), y0: 0, y1: h }, { poly: POLY.hex, y0: h, y1: h * 1.14, s0: 0.05, s1: 0.01, ox0: 0.7, ox1: 0.7, cap: false }],
+  });
+  const midOf = (arch) => (h) => ARCH[arch](h);
+  /* Each city: colours, ground pattern (style), layout and building families.
+     cy/ice: the main tints. fog: haze colour. lot: ground. glass: tower glass. block: [size, spread].
+     theta: [base, spread] street angle. park: share of blocks that are parks. dens/hMul: ordinary city density and height. */
+  const WORLDS = {
+    scan: { name: "Scanner city", short: "Scanner", cy: [0.37, 0.906, 1], ice: [0.91, 0.98, 1], fog: [0.011, 0.036, 0.052], lot: [0.008, 0.024, 0.036], glass: [0.018, 0.05, 0.075],
+      style: 0, river: 1, block: [0.66, 0.18], theta: [0, 1.3], park: 0.15, dens: 1, hMul: 1, sats: 1, land: LANDMARKS, first: "needle", mid: MID, plaza: "crown" },
+    earnings: { name: "Earnings city", short: "Earnings", cy: [1, 0.76, 0.4], ice: [1, 0.95, 0.84], fog: [0.034, 0.023, 0.011], lot: [0.026, 0.017, 0.008], glass: [0.046, 0.031, 0.015],
+      style: 1, river: 0, block: [0.7, 0.06], theta: [0.18, 0], park: 0.12, dens: 0.86, hMul: 1.05, sats: 1.2, land: ["deco", "sunburst", "deco", "bank"], first: "sunburst", mid: ["deco", "bank", "sunburst"].map(midOf).concat(MID.slice(0, 2)), plaza: "deco" },
+    fda: { name: "FDA city", short: "FDA", cy: [0.42, 1, 0.66], ice: [0.88, 1, 0.94], fog: [0.008, 0.04, 0.027], lot: [0.006, 0.028, 0.017], glass: [0.012, 0.058, 0.04],
+      style: 2, river: 1, block: [0.86, 0.2], theta: [0, 1.7], park: 0.34, dens: 0.72, hMul: 0.42, sats: 0, land: ["helix"], first: "helix", mid: ["biodome", "lab", "greenhouse"].map(midOf), plaza: "biodome" },
+    index: { name: "Index city", short: "Index", cy: [0.56, 0.68, 1], ice: [0.97, 0.97, 1], fog: [0.024, 0.028, 0.05], lot: [0.018, 0.022, 0.038], glass: [0.045, 0.05, 0.085],
+      style: 3, river: 0, block: [0.9, 0.16], theta: [0, 0], park: 0.26, dens: 0.55, hMul: 0.5, sats: 0, land: ["obelisk", "rotunda", "temple"], first: "obelisk", mid: ["temple", "rotunda"].map(midOf), plaza: "monument" },
+    news: { name: "News city", short: "News", cy: [1, 0.34, 0.74], ice: [1, 0.88, 0.95], fog: [0.028, 0.008, 0.022], lot: [0.02, 0.006, 0.015], glass: [0.042, 0.013, 0.031],
+      style: 4, river: 1, block: [0.62, 0.1], theta: [0.785, 0.45], park: 0.1, dens: 0.86, hMul: 1.0, sats: 1.1, land: ["mast", "screenwall", "billboard"], first: "mast", mid: ["billboard", "screenwall"].map(midOf).concat(MID.slice(1, 3)), plaza: "mast" },
+  };
+  const STRAT_WORLD = { earnings: "earnings", fda: "fda", index30: "index" };
+  const KIND_LABEL = { topline: "TRIAL READOUTS", approval: "APPROVALS", crl: "FDA REJECTIONS" };
+  const rgbStr = (v) => v.map((x) => Math.round(Math.min(1, x) * 255)).join(",");
+
+  /* What each city shows. Same shape for every city: district names and their stocks, the candidates
+     (mid towers), the setups (landmarks, coloured by status) and the plaza. */
+  function trackedMap(st, prefer) {
+    const m = new Map();
+    for (const p of [...(st.picks || []), ...(st.strats || [])]) {
+      const cur = m.get(p.ticker);
+      if (!cur || (prefer && p.strategy === prefer && cur.strategy !== prefer)) m.set(p.ticker, p);
+    }
+    return m;
+  }
+  function specFor(w, st) {
+    const uni = st.universe && Object.keys(st.universe).length ? st.universe : null;
+    const secOf = new Map();
+    if (uni) for (const [s, l] of Object.entries(uni)) for (const t of l) secOf.set(t, s);
+    const strats = st.tt ? [] : (st.strats || []);
+    if (w === "scan" || st.tt) {
+      const radar = [...(st.radar || [])].sort((a, b) => a.rank - b.rank);
+      let sectors = uni ? Object.keys(uni).filter((s) => s !== "INDEX") : (st.sectors || []).filter((s) => s !== "INDEX");
+      for (const c of radar) if (c.sector !== "INDEX" && !sectors.includes(c.sector)) sectors.push(c.sector);
+      if (!sectors.length) sectors = ["MARKET"];
+      const members = new Map(sectors.map((s) => [s, []]));
+      members.set("INDEX", []);
+      if (uni) for (const [s, list] of Object.entries(uni)) for (const t of list) if (members.has(s)) members.get(s).push(t);
+      for (const c of radar) { const m = members.get(c.sector) || members.get(sectors[0]); if (!m.includes(c.ticker)) m.push(c.ticker); }
+      return { sectors, members, cand: new Map(radar.map((c) => [c.ticker, c])), picks: new Map((st.picks || []).map((p) => [p.ticker, p])), plaza: uni?.INDEX || members.get("INDEX") };
+    }
+    const cand = new Map(), picks = new Map(), groups = new Map();
+    const put = (g, t) => { if (!groups.has(g)) groups.set(g, []); if (!groups.get(g).includes(t)) groups.get(g).push(t); };
+    const setup = (p, v, note, g) => { picks.set(p.ticker, p); cand.set(p.ticker, { ticker: p.ticker, rank: picks.size, dir: p.dir || 1, certainty: null, rvol: p.rvol, v, note }); if (g) put(g, p.ticker); };
+    let plaza = [], info = "";
+    if (w === "earnings") {
+      const setups = [...strats, ...(st.picks || [])].filter((p) => p.strategy === "earnings");
+      const cal = st.earn_cal || [];
+      for (const p of setups) setup(p, 0.78, "earnings-gap setup", "REPORTED TODAY");
+      cal.forEach((e, i) => {
+        const g = e.group === "today" ? "REPORTED TODAY" : e.group === "recent" ? "LAST WEEK" : "COMING UP";
+        put(g, e.ticker);
+        if (e.group !== "upcoming" && !cand.has(e.ticker)) cand.set(e.ticker, { ticker: e.ticker, rank: 50 + i, dir: 1, certainty: null, v: e.group === "today" ? 0.5 : Math.max(0.12, 0.4 - Math.abs(e.days) * 0.04), note: e.group === "today" ? "reported since the last close; no gap setup" : `reported ${e.date}` });
+      });
+      info = `${setups.length} setup${setups.length === 1 ? "" : "s"} · ${cal.length} reporting this fortnight`;
+    } else if (w === "fda") {
+      const setups = strats.filter((p) => p.strategy === "fda");
+      for (const p of setups) setup(p, 0.8, "FDA/trial day-1 setup", KIND_LABEL[p.info?.kind] || "TRIAL READOUTS");
+      const skipped = st.fskip || [];
+      skipped.forEach((k, i) => { const g = KIND_LABEL[k.kind] || "TRIAL READOUTS"; put(g, k.ticker); if (!cand.has(k.ticker)) cand.set(k.ticker, { ticker: k.ticker, rank: 50 + i, dir: 1, certainty: null, v: 0.3, note: `filing skipped: ${k.why}` }); });
+      for (const t of uni?.HEALTH || []) put("BIG PHARMA", t);
+      info = `${setups.length} setup${setups.length === 1 ? "" : "s"} · ${setups.length + skipped.length} biotech filings`;
+    } else if (w === "index") {
+      const setups = strats.filter((p) => p.strategy === "index30");
+      for (const p of setups) setup(p, 0.85, "30-minute range setup");
+      plaza = uni?.INDEX || ["SPY", "QQQ", "IWM"];
+      for (const t of plaza) if (!cand.has(t)) { const r = (st.radar || []).find((c) => c.ticker === t); cand.set(t, { ticker: t, rank: 40, dir: r?.dir || 1, certainty: r?.certainty ?? null, v: 0.45, note: r ? "scanner candidate" : "index ETF" }); }
+      if (uni) for (const [s, l] of Object.entries(uni)) if (s !== "INDEX") for (const t of l) put(s, t);
+      info = `${setups.length} setup${setups.length === 1 ? "" : "s"} · ${plaza.join(", ")}`;
+    } else if (w === "news") {
+      const count = new Map();
+      for (const it of st.feed || []) for (const t of it.tickers || []) if (secOf.has(t)) count.set(t, (count.get(t) || 0) + 1);
+      const ranked = [...count.entries()].sort((a, b) => b[1] - a[1]), mx = ranked.length ? ranked[0][1] : 1;
+      const tr = trackedMap(st);
+      ranked.forEach(([t, n], i) => {
+        const g = secOf.get(t), p = tr.get(t), v = 0.15 + 0.75 * (Math.log1p(n) / Math.log1p(mx));
+        put(g, t);
+        if (p) { picks.set(t, p); cand.set(t, { ticker: t, rank: i + 1, dir: p.dir || 1, certainty: p.certainty ?? null, v: Math.max(v, 0.6), note: `${n} headline${n === 1 ? "" : "s"} today · has a setup` }); }
+        else cand.set(t, { ticker: t, rank: i + 1, dir: 1, certainty: null, v, note: `${n} headline${n === 1 ? "" : "s"} today` });
+      });
+      info = `${ranked.length} stocks in today's headlines · not a tested strategy`;
+    }
+    let sectors = [...groups.keys()];
+    if (!sectors.length) sectors = [WORLDS[w].short.toUpperCase()];
+    const seen = new Set();
+    const members = new Map(sectors.map((s) => [s, (groups.get(s) || []).filter((t) => !seen.has(t) && seen.add(t))]));
+    return { sectors, members, cand, picks, plaza, info };
+  }
+
   class Geo {
     constructor() { this.p = []; this.n = []; this.k = []; this.b = []; this.i = []; this.lp = []; this.lb = []; this.lw = []; this.ls = []; }
     vert(p, n, u, v, kind, bid) { this.p.push(p[0], p[1], p[2]); this.n.push(n[0], n[1], n[2]); this.k.push(u, v, kind); this.b.push(bid); return this.p.length / 3 - 1; }
@@ -442,14 +605,19 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
     return [i1, edge];
   }
   /* every whole city block inside one district, nearest downtown first (downtown is a lopsided oval) */
+  const blvdD = (x, z) => {
+    const r = Math.hypot(x, z), rg = Math.abs(((r / 3.2 + 0.5) % 1) - 0.5) * 3.2, a = Math.atan2(z, x), k = Math.round(a / (TAU / 12));
+    return Math.min(rg, r * Math.abs(Math.sin(a - (k * TAU) / 12)));
+  };
   function blocksFor(d, i) {
-    const out = [], B = d.block, c = Math.cos(d.theta), s = Math.sin(d.theta);
+    const out = [], B = d.block, c = Math.cos(d.theta), s = Math.sin(d.theta), W = WORLDS[G.world] || WORLDS.scan;
     const span = Math.ceil((FAR_R + Math.hypot(d.x, d.z)) / B);
     for (let gx = -span; gx < span; gx++) for (let gz = -span; gz < span; gz++) {
       const lx = (gx + 0.5) * B, lz = (gz + 0.5) * B;
       const x = d.x + lx * c - lz * s, z = d.z + lx * s + lz * c, r = Math.hypot(x, z);
       if (r > FAR_R || Math.max(Math.abs(x), Math.abs(z)) < PLAZA + B * 0.55) continue;
-      if (riverD(x, z) < RIVER_W / 2 + B * 0.5) continue;
+      if (W.river && riverD(x, z) < RIVER_W / 2 + B * 0.5) continue;
+      if (W.style === 3 && r > PLAZA + 0.5 && blvdD(x, z) < 0.24 + B * 0.42) continue;
       const [ci, edge] = cellOf(x, z);
       if (ci !== i || edge < B * 0.45) continue;
       const ang = Math.atan2(z, x);
@@ -478,33 +646,30 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
   }
 
   function buildCity(st) {
-    const now = performance.now();
-    const radar = [...(st.radar || [])].sort((a, b) => a.rank - b.rank);
-    const pickSet = new Map((st.picks || []).map((p) => [p.ticker, p]));
-    const cand = new Map(radar.map((c) => [c.ticker, c]));
-    const uni = st.universe && Object.keys(st.universe).length ? st.universe : null;
-    let sectors = uni ? Object.keys(uni).filter((s) => s !== "INDEX") : (st.sectors || []).filter((s) => s !== "INDEX");
-    for (const c of radar) if (c.sector !== "INDEX" && !sectors.includes(c.sector)) sectors.push(c.sector);
-    if (!sectors.length) sectors = ["MARKET"];
-    const members = new Map(sectors.map((s) => [s, []]));
-    members.set("INDEX", []);
-    if (uni) for (const [s, list] of Object.entries(uni)) for (const t of list) if (members.has(s)) members.get(s).push(t);
-    for (const c of radar) { const m = members.get(c.sector) || members.get(sectors[0]); if (!m.includes(c.ticker)) m.push(c.ticker); }
+    const now = performance.now(), wid = WORLDS[G.world] ? G.world : "scan", W = WORLDS[wid];
+    const spec = specFor(wid, st);
+    const { sectors, members, cand } = spec, pickSet = spec.picks;
+    const radar = [...cand.values()].sort((a, b) => a.rank - b.rank);
+    const sameWorld = G.builtWorld === wid;
+    G.builtWorld = wid;
+    G.info = { name: W.name, sub: spec.info || "" };
+    G.css = { cyan: rgbStr(W.cy), ice: rgbStr(W.ice) };
 
     // districts: uneven cells scattered around the plaza; bigger sectors get more ground
     const sizes = sectors.map((s) => members.get(s).length), avgSize = sizes.reduce((p, q) => p + q, 0) / sizes.length;
     G.districts = sectors.map((s, i) => {
-      const r = rngOf(hash("district:" + s));
+      const r = rngOf(hash("district:" + (wid === "scan" ? "" : wid) + s));
       const ang = -Math.PI / 2 + (i / sectors.length) * TAU + (r() - 0.5) * (TAU / sectors.length) * 0.6;
       const rad = 2.6 + r() * 3.4;
       return { sector: s, x: Math.cos(ang) * rad, z: Math.sin(ang) * rad, w: clamp((sizes[i] / avgSize - 1) * 3, -2, 4.5),
-        theta: (r() - 0.5) * 1.3, block: 0.66 + r() * 0.18, vis: 1, cx: 0, cz: 0, lx: 0, lz: 0, n: 0 };
+        theta: W.theta[0] + (r() - 0.5) * W.theta[1], block: W.block[0] + r() * W.block[1], vis: 1, cx: 0, cz: 0, lx: 0, lz: 0, n: 0 };
     });
 
     const n = radar.length || 1;
     const certs = radar.map((c) => c.certainty).filter((v) => v != null);
     const cmin = certs.length ? Math.min(...certs) : 0, cmax = certs.length ? Math.max(...certs) : 1;
     const score = (c) => {
+      if (c.v != null) return c.v;
       const cn = c.certainty == null || cmax - cmin < 1e-6 ? 0.5 : (c.certainty - cmin) / (cmax - cmin);
       const rn = n > 1 ? 1 - (c.rank - 1) / (n - 1) : 1;
       return 0.55 * cn + 0.45 * rn;
@@ -514,31 +679,33 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
     const list = [], g = new Geo();
     const add = (o) => {
       o.bid = list.length;
-      const prev = o.ticker ? old.get(o.ticker) : null;
-      o.born = prev && prev.kind === o.kind ? prev.born : now + (o.delay || 0);
+      const prev = o.ticker && sameWorld ? old.get(o.ticker) : null;
+      // same city: what already stood stays up; a new city rises as the camera comes down
+      o.born = prev && prev.kind === o.kind ? prev.born : sameWorld && !o.ticker ? now - 5000 : now + (o.delay || 0);
       o.vis = prev ? prev.vis : 1; o.hi = 0;
       list.push(o);
       return o;
     };
     const place = (o, segs) => { for (const s of segs) addSeg(g, o, s, o.kind !== "tree"); };
 
-    let landmarkIdx = 0;
+    let landmarkIdx = 0, firstDone = false;
     const archFor = (c) => {
-      if (c.rank === 1) return "needle";
-      return LANDMARKS[landmarkIdx++ % LANDMARKS.length];
+      if (!firstDone && (wid !== "scan" || c.rank === 1)) { firstDone = true; return W.first; }
+      return W.land[landmarkIdx++ % W.land.length];
     };
 
     // the plaza: the index ETFs around a spinning core
-    const idx = members.get("INDEX");
-    const idxList = uni?.INDEX || idx;
+    const idxList = spec.plaza || [], mono = wid === "index";
     idxList.forEach((t, i) => {
-      const ang = -Math.PI / 2 + (i * TAU) / Math.max(3, idxList.length), x = Math.cos(ang) * 0.8, z = Math.sin(ang) * 0.8;
+      const ang = -Math.PI / 2 + (i * TAU) / Math.max(3, idxList.length), rr = mono ? 0.74 : 0.8, x = Math.cos(ang) * rr, z = Math.sin(ang) * rr;
       const c = cand.get(t), p = pickSet.get(t);
       const v = c ? score(c) : 0;
-      const h = p ? 3.2 + 3.6 * v : c ? 1.4 + 1.4 * v : [2.3, 2.0, 1.6][i % 3];
-      const o = add({ ticker: t, sector: "INDEX", kind: p ? "pick" : c ? "cand" : "index", rank: c?.rank, dir: c?.dir ?? 1, certainty: c?.certainty ?? null, rvol: c?.rvol, x, z, h, fs: 0.3, rot: ang, lw: 0.9, delay: c ? c.rank * 22 : 200 });
+      const h = mono ? (p ? 4.4 + 2.6 * v : 2.2 + 1.2 * v) : p ? 3.2 + 3.6 * v : c ? 1.4 + 1.4 * v : [2.3, 2.0, 1.6][i % 3];
+      const kind = p ? "pick" : c && !mono ? "cand" : mono && c ? "cand" : "index";
+      const o = add({ ticker: t, sector: "INDEX", kind, rank: c?.rank, dir: p?.dir || c?.dir || 1, certainty: c?.certainty ?? null, rvol: c?.rvol, note: c?.note, world: wid, x, z, h, fs: mono ? 0.36 : 0.3, rot: ang, lw: 0.9, delay: c ? Math.min(c.rank, 40) * 22 : 200 });
       o.rad = o.fs * 1.05;
-      place(o, p ? ARCH.crown(h) : ARCH.crown(h).slice(0, 3));
+      if (mono) place(o, ARCH[["obelisk", "rotunda", "temple"][i % 3]](h));
+      else place(o, p ? ARCH.crown(h) : ARCH.crown(h).slice(0, 3));
     });
     const core = add({ ticker: null, sector: "INDEX", kind: "core", x: 0, z: 0, h: 0.5, fs: 0.3, rot: 0, lw: 1, delay: 0 });
     for (let k = 0; k < 3; k++) {
@@ -556,7 +723,7 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
 
     // every district: candidates on the blocks nearest downtown, then the rest of its stocks four to a block,
     // then parks and ordinary city out into the haze. A few far-off clusters make a second skyline.
-    const sats = [0, 1, 2].map((k) => { const r = rngOf(hash("sat" + k)); const a = r() * TAU, d = 15 + r() * 9; return [Math.cos(a) * d, Math.sin(a) * d, 0.6 + r() * 0.8]; });
+    const sats = [0, 1, 2].map((k) => { const r = rngOf(hash("sat" + wid + k)); const a = r() * TAU, d = 15 + r() * 9; return [Math.cos(a) * d, Math.sin(a) * d, (0.6 + r() * 0.8) * W.sats]; });
     const cars = [];
     const treeIn = (bid0, x, z, size, rnd) => {
       const k = 3 + Math.floor(rnd() * 4);
@@ -580,13 +747,13 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
         const rot = d.theta + (hash(t) < 0.5 ? 0 : Math.PI / 2);
         if (p) {
           const arch = archFor(c);
-          const h = 3.1 + 4.1 * v + (arch === "needle" ? 1.1 : 0);
-          const o = add({ ticker: t, sector: d.sector, kind: "pick", arch, rank: c.rank, dir: c.dir, certainty: c.certainty, rvol: c.rvol, x: bl.x, z: bl.z, h, fs: Math.min(0.42, foot * 0.5), rot, lw: 1, delay: c.rank * 30 });
+          const h = 3.1 + 4.1 * v + (arch === W.first ? 1.1 : 0);
+          const o = add({ ticker: t, sector: d.sector, kind: "pick", arch, rank: c.rank, dir: p.dir || c.dir, certainty: c.certainty, rvol: c.rvol, note: c.note, world: wid, x: bl.x, z: bl.z, h, fs: Math.min(0.42, foot * 0.5), rot, lw: 1, delay: Math.min(c.rank, 40) * 30 });
           o.rad = o.fs * 1.1; place(o, ARCH[arch](h));
         } else {
           const h = 1.15 + 1.75 * v;
-          const o = add({ ticker: t, sector: d.sector, kind: "cand", rank: c.rank, dir: c.dir, certainty: c.certainty, rvol: c.rvol, x: bl.x, z: bl.z, h, fs: foot * 0.42, rot, lw: 0.85, delay: 180 + c.rank * 18 });
-          o.rad = o.fs; place(o, MID[Math.floor(hash(t) * MID.length)](h));
+          const o = add({ ticker: t, sector: d.sector, kind: "cand", rank: c.rank, dir: c.dir, certainty: c.certainty, rvol: c.rvol, note: c.note, world: wid, x: bl.x, z: bl.z, h, fs: foot * 0.42, rot, lw: 0.85, delay: 180 + Math.min(c.rank, 60) * 18 });
+          o.rad = o.fs; place(o, W.mid[Math.floor(hash(t) * W.mid.length)](h));
         }
       }
       for (let k = 0; k < rest.length; k += 4) {
@@ -594,11 +761,13 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
         for (let q = 0; q < 4 && k + q < rest.length; q++) {
           const t = rest[k + q], rnd = rngOf(hash(t));
           const [x, z] = at(bl, (q % 2 ? 1 : -1) * B / 4, (q < 2 ? -1 : 1) * B / 4);
-          const h = 0.28 + rnd() * 0.55;
-          const o = add({ ticker: t, sector: d.sector, kind: "low", x, z, h, fs: foot * (0.19 + rnd() * 0.04), rot: d.theta, lw: 0.55, delay: 380 + rnd() * 700 });
+          const h = (0.28 + rnd() * 0.55) * ({ earnings: 1.5, fda: 0.75, index: 0.65 }[wid] || 1);
+          const o = add({ ticker: t, sector: d.sector, kind: "low", world: wid, note: wid === "earnings" ? "reports soon" : null, x, z, h, fs: foot * (0.19 + rnd() * 0.04), rot: d.theta, lw: 0.55, delay: 380 + rnd() * 700 });
           o.rad = o.fs;
-          const dd = 0.55 + rnd() * 0.4;
-          place(o, rnd() < 0.7 ? [{ poly: rect(1, dd), y0: 0, y1: h }] : [{ poly: rect(1, dd), y0: 0, y1: h * 0.6 }, { poly: rect(0.6, dd * 0.7), y0: h * 0.6, y1: h, ox0: -0.25, ox1: -0.25 }]);
+          const dd = 0.55 + rnd() * 0.4, pick = rnd();
+          if (wid === "fda" && pick < 0.45) place(o, ARCH.biodome(h * 1.3));
+          else if (wid === "index" && pick < 0.5) place(o, [{ poly: rect(1.05, dd), y0: 0, y1: h * 0.22 }, { poly: rect(0.84, dd * 0.8), y0: h * 0.22, y1: h }]);
+          else place(o, pick < 0.7 ? [{ poly: rect(1, dd), y0: 0, y1: h }] : [{ poly: rect(1, dd), y0: 0, y1: h * 0.6 }, { poly: rect(0.6, dd * 0.7), y0: h * 0.6, y1: h, ox0: -0.25, ox1: -0.25 }]);
         }
       }
       // where the district's stocks are: the camera aims here, and the name sits just outside it
@@ -612,12 +781,15 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
       const fill = add({ ticker: null, sector: d.sector, kind: "filler", x: 0, z: 0, h: 1, fs: 0.3, rot: 0, lw: 0, delay: 250 });
       for (; bi < blocks.length; bi++) {
         const bl = blocks[bi], rnd = rngOf(hash(d.sector + ":" + bl.gx + ":" + bl.gz)), pr = rnd();
-        if ((bl.r < CITY_R && pr < 0.15) || pr < 0.04) { treeIn(d.park, bl.x, bl.z, foot, rnd); continue; }
-        const dens = bl.r < 14 ? 0.94 : lerp(0.94, 0.3, (bl.r - 14) / (FAR_R - 14));
+        if ((bl.r < CITY_R && pr < W.park) || pr < 0.04) { treeIn(d.park, bl.x, bl.z, foot, rnd); continue; }
+        const dens = (bl.r < 14 ? 0.94 : lerp(0.94, 0.3, (bl.r - 14) / (FAR_R - 14))) * W.dens;
         if (rnd() > dens) continue;
-        let hb = 0.14 + Math.pow(rnd(), 2.3) * 1.15 * Math.exp(-Math.max(0, bl.r - 7) / 11);
+        let hb = (0.14 + Math.pow(rnd(), 2.3) * 1.15 * Math.exp(-Math.max(0, bl.r - 7) / 11)) * W.hMul;
         for (const [sx, sz, kk] of sats) hb *= 1 + 2.6 * kk * Math.exp(-((bl.x - sx) ** 2 + (bl.z - sz) ** 2) / 14);
         const line = bl.r < 17, kind = rnd(), rot = d.theta + (rnd() < 0.5 ? 0 : Math.PI / 2);
+        if (wid === "fda" && kind < 0.16 && bl.r < 16) { for (const sg of ARCH.biodome(0.35 + hb)) addSeg(g, { ...fill, x: bl.x, z: bl.z, fs: foot * 0.4, rot: 0, lw: 0.4 }, sg, line); continue; }
+        if (wid === "news" && kind < 0.3 && line) g.line([bl.x, hb, bl.z], [bl.x, hb + 0.25 + rnd() * 0.35, bl.z], fill.bid, 0.7);
+        if (wid === "earnings" && hb > 0.8 && kind < 0.42) boxAt(g, fill.bid, bl.x, bl.z, foot * 0.28, foot * 0.2, hb * (1.25 + rnd() * 0.3), rot, line);
         if (kind < 0.42) boxAt(g, fill.bid, bl.x, bl.z, foot * 0.46, foot * (0.3 + rnd() * 0.16), hb, rot, line);
         else if (kind < 0.74) for (const sx of [-1, 1]) { const [x, z] = at(bl, sx * B / 4, 0); boxAt(g, fill.bid, x, z, foot * 0.22, foot * (0.34 + rnd() * 0.12), hb * (0.6 + rnd() * 0.7), d.theta, line); }
         else for (let q = 0; q < 4; q++) { if (rnd() < 0.15) continue; const [x, z] = at(bl, (q % 2 ? 1 : -1) * B / 4, (q < 2 ? -1 : 1) * B / 4); boxAt(g, fill.bid, x, z, foot * 0.2, foot * 0.2, hb * (0.4 + rnd() * 0.9), d.theta, line); }
@@ -628,12 +800,12 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
         const bl = blocks[Math.floor(Math.pow(cr(), 1.6) * near)];
         const ang = d.theta + (cr() < 0.5 ? 0 : Math.PI / 2), len = (2 + Math.floor(cr() * 4)) * B;
         const [x0, z0] = at(bl, -B / 2, -B / 2), x1 = x0 + Math.cos(ang) * len, z1 = z0 + Math.sin(ang) * len;
-        if (cellOf(x1, z1)[0] !== di || riverD(x1, z1) < RIVER_W) continue;
+        if (cellOf(x1, z1)[0] !== di || (W.river && riverD(x1, z1) < RIVER_W)) continue;
         cars.push([x0, z0, ang, cr(), (cr() < 0.5 ? 1 : -1) * (0.3 + cr() * 0.25) / len, len]);
       }
     });
     // trees along both banks of the river
-    for (let x = -24; x < 24; x += 0.36) {
+    for (let x = -24; W.river && x < 24; x += 0.36) {
       const zc = riverZ(x), dz = riverDZ(x), nl = Math.sqrt(1 + dz * dz);
       for (const side of [-1, 1]) {
         if (hash("bank" + x.toFixed(2) + side) < 0.22) continue;
@@ -647,6 +819,15 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
     }
     G.bld = list;
     G.byTicker = new Map(list.filter((o) => o.ticker).map((o) => [o.ticker, o]));
+    // where a strategy city's story is: its setups first, then its named towers
+    const named = list.filter((o) => o.kind === "pick").length ? list.filter((o) => o.kind === "pick") : list.filter((o) => o.kind === "cand");
+    if (wid !== "scan" && named.length) {
+      const cx = named.reduce((a, o) => a + o.x, 0) / named.length, cz = named.reduce((a, o) => a + o.z, 0) / named.length;
+      const all = list.filter((o) => o.kind === "pick" || o.kind === "cand");
+      const rad = Math.max(1.2, ...all.map((o) => Math.hypot(o.x - cx, o.z - cz)));
+      const top = Math.max(...named.map((o) => o.h));
+      G.frame = { x: cx * 0.85, z: cz * 0.85, y: Math.min(2.2, 0.9 + top * 0.18), zoom: clamp((Math.min(rad, 6) + 3) / 8.5, 0.55, 1), yaw: Math.atan2(cx, cz) };
+    } else G.frame = null;
     G.nb = list.length;
 
     // GPU buffers
@@ -678,11 +859,75 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
     if (!G.ok) return;
     const st = G.opts.getState();
     const uni = st.universe ? Object.entries(st.universe).map(([s, l]) => s + l.length).join() : "";
-    const key = (st.radar || []).map((c) => c.ticker + c.rank).join() + "|" + (st.picks || []).map((p) => p.ticker).join() + "|" + uni + "|" + (st.sectors || []).join();
-    if (key === G.syncKey) return;
+    const key = keyFor(st, uni);
+    if (key === G.syncKey || G.fly) return;
+    const now = performance.now();
+    // the news city follows the wire; rebuild it at most every 20 seconds
+    if (G.world === "news" && G.lastBuild && now - G.lastBuild < 20000 && G.syncKey.startsWith("news|")) { clearTimeout(G.syncT); G.syncT = setTimeout(sync, 20000 - (now - G.lastBuild)); return; }
     G.syncKey = key;
+    G.lastBuild = now;
     buildCity(st);
     if (G.route.page !== "command") view(G.route);
+  }
+  function keyFor(st, uni) {
+    const w = st.tt ? "scan" : G.world;
+    let k = w + "|" + (st.radar || []).map((c) => c.ticker + c.rank).join() + "|" + (st.picks || []).map((p) => p.ticker + (p.strategy || "")).join() + "|" + uni + "|" + (st.sectors || []).join() + "|" + !!st.tt;
+    if (w === "earnings") k += "|" + (st.earn_cal || []).map((e) => e.ticker + e.group).join() + (st.strats || []).filter((p) => p.strategy === "earnings").map((p) => p.ticker).join();
+    if (w === "fda") k += "|" + (st.strats || []).filter((p) => p.strategy === "fda").map((p) => p.ticker).join() + (st.fskip || []).map((x) => x.ticker).join();
+    if (w === "index") k += "|" + (st.strats || []).filter((p) => p.strategy === "index30").map((p) => p.ticker).join();
+    if (w === "news") { const c = new Map(); for (const it of st.feed || []) for (const t of it.tickers || []) c.set(t, (c.get(t) || 0) + 1); k += "|" + [...c.entries()].map(([t, n]) => t + Math.round(Math.log2(n + 1))).sort().join(); }
+    return k;
+  }
+  /* which city a ticker stands in: its strategy's city first, then the scanner's, then any */
+  function worldFor(t, st) {
+    const tr = trackedMap(st).get(t), order = [STRAT_WORLD[tr?.strategy], "scan", "earnings", "fda", "index", "news"].filter(Boolean);
+    for (const w of order) {
+      const sp = specFor(w, st);
+      if ((sp.plaza || []).includes(t)) return w;
+      for (const l of sp.members.values()) if (l.includes(t)) return w;
+    }
+    return null;
+  }
+  /* fly to another city: up through the haze, swap, then down into the new one */
+  function fly(id, opts = {}) {
+    if (!WORLDS[id]) return;
+    if (G.fly) { if (!G.fly.swapped) G.fly.to = id; else G.fly.next = id; return; }
+    if (id === G.world) return;
+    if (!G.ok || reduced || opts.instant) { G.world = id; arrive(); return; }
+    G.fly = { to: id, t0: performance.now(), swapped: false };
+    G.hover = null; if (G.tipEl) G.tipEl.hidden = true;
+    CAM.zoom.set(3.4); CAM.el.set(1.32); CAM.dim.set(0.3); CAM.yaw.set(CAM.yaw.t + 0.7);
+    G.opts.onWorld?.(id, "leaving");
+  }
+  function arrive() {
+    const W = WORLDS[G.world], st = G.opts.getState();
+    FOG_T.set(G.world === "scan" ? SKY[G.sky] || SKY.calm : W.fog);
+    G.syncKey = keyFor(st, st.universe ? Object.entries(st.universe).map(([s, l]) => s + l.length).join() : "");
+    G.lastBuild = performance.now();
+    buildCity(st);
+    G.card = { t0: performance.now(), name: G.info.name, sub: G.info.sub };
+    if (reduced || !G.fly) { for (const k in PALV) PALV[k].set(W[k]); FOG_C.set(FOG_T); }
+    view(G.route);
+    G.opts.onWorld?.(G.world, "arrived");
+  }
+  function stepFly(now, dt) {
+    // colours ease toward the active city
+    const W = WORLDS[G.world] || WORLDS.scan, k = Math.min(1, dt * 2.4);
+    for (const key in PALV) for (let i = 0; i < 3; i++) PALV[key][i] += (W[key][i] - PALV[key][i]) * k;
+    const f = G.fly;
+    if (!f) return;
+    const t = now - f.t0;
+    // swap once the camera is high enough (or after a while on a slow machine)
+    if (!f.swapped && (CAM.zoom.v > 2.75 || t > 1800)) {
+      f.swapped = true; f.ts = now;
+      G.world = f.to;
+      // arrive from high above the new city, still turning the same way
+      CAM.tx.snap(0); CAM.ty.snap(1.1); CAM.tz.snap(0.3);
+      CAM.zoom.snap(3.6); CAM.el.snap(1.3); CAM.yaw.snap(CAM.yaw.v + 0.5);
+      arrive();
+      CAM.dim.set(1);
+    }
+    if (f.swapped && ((now - f.ts > 1400 && CAM.zoom.v < 1.6) || now - f.ts > 5000)) { G.fly = null; if (f.next && f.next !== G.world) fly(f.next); }
   }
 
   /* ------------------------------------------------------------ views */
@@ -728,6 +973,7 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
       }
       case "ticker": {
         CAM.rp.set(Math.min(a.w, a.h) * 0.42); CAM.dim.set(1); G.auto = 0.06;
+        if (!G.fly && !G.byTicker.has(route.ticker)) { const w = worldFor(route.ticker, G.opts.getState()); if (w && w !== G.world) { fly(w); break; } }
         const b = G.byTicker.get(route.ticker);
         if (b) {
           CAM.tx.set(b.x); CAM.ty.set(b.h * 0.5); CAM.tz.set(b.z);
@@ -741,7 +987,11 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
       }
       default:
         CAM.rp.set(Math.max(80, Math.min(a.w * 0.45, a.h * 0.56))); CAM.dim.set(1); G.auto = 0.035;
-        if (!keep) { CAM.zoom.set(1); CAM.tx.set(0); CAM.ty.set(1.1); CAM.tz.set(0.3); CAM.el.set(0.52); }
+        if (!keep && G.world !== "scan" && G.frame) {
+          const f = G.frame;
+          CAM.zoom.set(f.zoom); CAM.tx.set(f.x); CAM.ty.set(f.y); CAM.tz.set(f.z); CAM.el.set(0.4);
+          if (Math.hypot(f.x, f.z) > 0.8) CAM.yaw.set(nearestAngle(f.yaw + 0.55, CAM.yaw.v));
+        } else if (!keep) { CAM.zoom.set(1); CAM.tx.set(0); CAM.ty.set(1.1); CAM.tz.set(0.3); CAM.el.set(0.52); }
     }
   }
 
@@ -802,7 +1052,7 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
   const CODE = { armed: 2, triggered: 3, win: 4, loss: 5, timeout: 6, no_trigger: 6 };
   function updateData(now, dt) {
     const st = G.opts.getState();
-    const picks = new Map((st.picks || []).map((p) => [p.ticker, p]));
+    const picks = st.tt ? new Map((st.picks || []).map((p) => [p.ticker, p])) : trackedMap(st, Object.keys(STRAT_WORLD).find((k) => STRAT_WORLD[k] === G.world));
     const page = G.route.page, D = G.data, W = G.dataW;
     const flashT = now - 1400;
     const fb = page === "ticker" ? G.byTicker.get(G.route.ticker) : null;
@@ -872,7 +1122,10 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
   function draw(t, dt) {
     { const k = Math.min(1, dt * 1.6); for (let i = 0; i < 3; i++) FOG_C[i] += (FOG_T[i] - FOG_C[i]) * k; }
     const now = performance.now(), time = (now - G.t0) / 1000;
+    stepFly(now, dt);
     updateCamera(dt, t);
+    const pal = (uu) => { if (uu.uCY) gl.uniform3fv(uu.uCY, PALV.cy); if (uu.uICE) gl.uniform3fv(uu.uICE, PALV.ice); return uu; };
+    const WS = WORLDS[G.world] || WORLDS.scan;
     updateData(now, dt);
     const st = G.opts.getState();
     const page = G.route.page;
@@ -907,7 +1160,8 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
 
     gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL);
     // table
-    u = use(PR.gnd);
+    u = pal(use(PR.gnd));
+    gl.uniform1f(u.uRiver, WS.river); gl.uniform1f(u.uStyle, WS.style); gl.uniform3fv(u.uLot, PALV.lot);
     gl.uniformMatrix4fv(u.uVP, false, V.vp);
     gl.uniform1f(u.uTime, time); gl.uniform1f(u.uDim, dim); gl.uniform1f(u.uScan, reduced ? -99 : ((time * 2.4) % 80) - 40);
     gl.uniform3fv(u.uEye, V.eye); gl.uniform3fv(u.uFogC, FOG_C); gl.uniform2fv(u.uFogP, fogP);
@@ -929,7 +1183,8 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, dataTex);
       // buildings
       gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
-      u = use(PR.bld);
+      u = pal(use(PR.bld));
+      gl.uniform3fv(u.uGlass, PALV.glass);
       gl.uniformMatrix4fv(u.uVP, false, V.vp); gl.uniform1i(u.uData, 0); gl.uniform1i(u.uPass, 0);
       gl.uniform3fv(u.uEye, V.eye); gl.uniform1f(u.uTime, time); gl.uniform1f(u.uDim, dim); gl.uniform1f(u.uGlow, G.glow.v);
       gl.uniform3fv(u.uFogC, FOG_C); gl.uniform2fv(u.uFogP, fogP);
@@ -956,21 +1211,21 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
       }
       gl.blendFunc(gl.ONE, gl.ONE);
       // edges
-      u = use(PR.lin);
+      u = pal(use(PR.lin));
       gl.uniformMatrix4fv(u.uVP, false, V.vp); gl.uniform1i(u.uData, 0); gl.uniform1f(u.uTime, reduced ? 0 : time); gl.uniform1f(u.uDim, dim);
       gl.uniform3fv(u.uEye, V.eye); gl.uniform2fv(u.uFogP, fogP);
       gl.bindVertexArray(VAO.lin.v);
       gl.drawArrays(gl.LINES, 0, VAO.lin.n);
       // beams over triggered and winning setups
       if (VAO.beam.n) {
-        u = use(PR.beam);
+        u = pal(use(PR.beam));
         gl.uniformMatrix4fv(u.uVP, false, V.vp); gl.uniform1i(u.uData, 0); gl.uniform3fv(u.uEye, V.eye); gl.uniform1f(u.uTime, time); gl.uniform1f(u.uDim, dim);
         gl.uniform2fv(u.uFogP, fogP);
         gl.bindVertexArray(VAO.beam.v);
         gl.drawArrays(gl.TRIANGLES, 0, VAO.beam.n);
       }
       // traffic, dust, roof beacons
-      u = use(PR.pts);
+      u = pal(use(PR.pts));
       gl.uniformMatrix4fv(u.uVP, false, V.vp); gl.uniform1i(u.uData, 0); gl.uniform1f(u.uTime, reduced ? 0 : time);
       gl.uniform1f(u.uF, V.f * G.dpr); gl.uniform1f(u.uDim, dim); gl.uniform3fv(u.uEye, V.eye); gl.uniform2fv(u.uFogP, fogP);
       gl.bindVertexArray(VAO.pts.v);
@@ -1029,7 +1284,7 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
         if (G.blocked.some((r) => T.sx > r.x - 30 && T.sx < r.x + r.w + 30 && T.sy > r.y - 8 && T.sy < r.y + (r.h || 26) + 8)) return;
         const hot = G.hoverWedge === i;
         c.lineWidth = 3.5; c.strokeStyle = "rgba(2,8,12,0.85)"; c.strokeText(w.sector, T.sx, T.sy);
-        c.fillStyle = hot ? `rgba(${CSS.ice},1)` : `rgba(${CSS.text},0.66)`;
+        c.fillStyle = hot ? `rgba(${G.css.ice},1)` : `rgba(${CSS.text},0.66)`;
         c.fillText(w.sector, T.sx, T.sy);
         if (hot && page === "command") { c.font = "600 9.5px Geist, sans-serif"; c.fillStyle = `rgba(${CSS.amber},0.95)`; c.fillText("Click or scroll in to enter", T.sx, T.sy + 14); c.font = "9px Michroma, Geist, sans-serif"; }
       });
@@ -1060,9 +1315,42 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
     for (const [t] of G.tags) {
       const b = G.byTicker.get(t);
       if (!b || !b.ok || b.tx == null) continue;
-      c.strokeStyle = `rgba(${CSS.ice},${(0.45 * b.f).toFixed(3)})`; c.lineWidth = 1;
+      c.strokeStyle = `rgba(${G.css.ice},${(0.45 * b.f).toFixed(3)})`; c.lineWidth = 1;
       c.beginPath(); c.moveTo(b.sx, b.sy); c.lineTo(b.ax, b.ay); c.lineTo(b.tx, b.ty); c.stroke();
     }
+    drawFlight(c, now);
+  }
+
+  /* the flight between cities: speed streaks while climbing out, then the new city's name as it comes into view */
+  function drawFlight(c, now) {
+    const f = G.fly, A = G.area, cx = A.x + A.w / 2, cy = A.y + A.h / 2;
+    if (f && !reduced) {
+      const t = (now - f.t0) / 1000, k = f.swapped ? Math.max(0, 1 - (now - f.ts) / 900) : Math.min(1, t / 0.5);
+      if (k > 0.01) {
+        const R = Math.hypot(A.w, A.h) * 0.6, col = G.css.ice;
+        c.lineCap = "round";
+        for (let i = 0; i < 64; i++) {
+          const a = hash("streak" + i) * TAU, sp = 0.6 + hash("sp" + i) * 0.9, ph = (t * sp * 1.6 + hash("ph" + i)) % 1;
+          const r0 = R * (0.12 + ph * 0.9), r1 = r0 + R * (0.04 + 0.14 * ph);
+          c.strokeStyle = `rgba(${col},${(k * 0.32 * Math.sin(ph * Math.PI)).toFixed(3)})`; c.lineWidth = 0.6 + ph * 1.4;
+          c.beginPath(); c.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); c.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); c.stroke();
+        }
+        const gr = c.createRadialGradient(cx, cy, 0, cx, cy, R);
+        gr.addColorStop(0, `rgba(${G.css.cyan},${(0.1 * k).toFixed(3)})`); gr.addColorStop(1, "rgba(0,0,0,0)");
+        c.fillStyle = gr; c.fillRect(A.x, A.y, A.w, A.h);
+      }
+    }
+    const cd = G.card;
+    if (!cd || G.route.page !== "command") return;
+    const t = (now - cd.t0) / 1000;
+    if (t > 3.4) { G.card = null; return; }
+    const a = Math.min(1, t / 0.45) * Math.min(1, Math.max(0, (3.4 - t) / 0.8)), y = cy - A.h * 0.18 + (1 - easeOut(Math.min(1, t / 0.6))) * 10;
+    c.textAlign = "center"; c.textBaseline = "middle";
+    c.font = "15px Michroma, Geist, sans-serif";
+    c.lineWidth = 4; c.strokeStyle = `rgba(2,8,12,${(0.7 * a).toFixed(3)})`;
+    const name = cd.name.toUpperCase().split("").join(String.fromCharCode(8202));
+    c.strokeText(name, cx, y); c.fillStyle = `rgba(${G.css.ice},${a.toFixed(3)})`; c.fillText(name, cx, y);
+    if (cd.sub) { c.font = "500 12px Geist, sans-serif"; c.strokeText(cd.sub, cx, y + 22); c.fillStyle = `rgba(${CSS.text},${(0.85 * a).toFixed(3)})`; c.fillText(cd.sub, cx, y + 22); }
   }
 
   function drawWires(c, list, now) {
@@ -1076,10 +1364,10 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
       const c1x = x0 + k, c1y = y0, c2x = x1 - k * 0.45, c2y = y1;
       c.beginPath(); c.moveTo(x0, y0); c.bezierCurveTo(c1x, c1y, c2x, c2y, x1, y1);
       if (hot) {
-        c.strokeStyle = `rgba(${CSS.cyan},${(0.22 * a.o).toFixed(3)})`; c.lineWidth = 4; c.stroke();
-        c.strokeStyle = `rgba(${CSS.ice},${(0.9 * a.o).toFixed(3)})`; c.lineWidth = 1.2; c.stroke();
-      } else { c.strokeStyle = `rgba(${CSS.cyan},${(0.24 * a.o).toFixed(3)})`; c.lineWidth = 1; c.stroke(); }
-      c.fillStyle = `rgba(${hot ? CSS.ice : CSS.cyan},${(hot ? 1 : 0.6) * a.o})`;
+        c.strokeStyle = `rgba(${G.css.cyan},${(0.22 * a.o).toFixed(3)})`; c.lineWidth = 4; c.stroke();
+        c.strokeStyle = `rgba(${G.css.ice},${(0.9 * a.o).toFixed(3)})`; c.lineWidth = 1.2; c.stroke();
+      } else { c.strokeStyle = `rgba(${G.css.cyan},${(0.24 * a.o).toFixed(3)})`; c.lineWidth = 1; c.stroke(); }
+      c.fillStyle = `rgba(${hot ? G.css.ice : G.css.cyan},${(hot ? 1 : 0.6) * a.o})`;
       c.beginPath(); c.arc(x1, y1, hot ? 2.6 : 1.8, 0, TAU); c.fill();
       if (reduced) continue;
       const per = hot ? 1300 : 3200 + hash(a.t) * 1800;
@@ -1088,7 +1376,7 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
       const py = v * v * v * y0 + 3 * v * v * t * c1y + 3 * v * t * t * c2y + t * t * t * y1;
       const s = hot ? 3 : 2, al = (hot ? 1 : 0.55) * a.o * Math.sin(Math.PI * t);
       const gr = c.createRadialGradient(px, py, 0, px, py, s * 3);
-      gr.addColorStop(0, `rgba(${CSS.ice},${al})`); gr.addColorStop(1, `rgba(${CSS.cyan},0)`);
+      gr.addColorStop(0, `rgba(${G.css.ice},${al})`); gr.addColorStop(1, `rgba(${G.css.cyan},0)`);
       c.fillStyle = gr; c.beginPath(); c.arc(px, py, s * 3, 0, TAU); c.fill();
     }
   }
@@ -1096,7 +1384,11 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
   /* glass name tags */
   function wantedTags(st) {
     const page = G.route.page, want = new Set();
-    if (page === "command") { if (st.focus) want.add(st.focus); }
+    if (page === "command") {
+      if (st.focus) want.add(st.focus);
+      // a strategy city is small: name its setups and its tallest candidates
+      if (G.world !== "scan" && !G.fly) { let n = 0; for (const b of [...G.bld].sort((p, q) => (q.kind === "pick") - (p.kind === "pick") || q.h - p.h)) { if (n >= 7) break; if (b.ticker && (b.kind === "pick" || b.kind === "cand")) { want.add(b.ticker); n++; } } }
+    }
     else if (page === "sector") { for (const b of G.bld) if (b.sector === G.route.sector && (b.kind === "pick" || b.kind === "cand" || (b.kind === "index" && G.route.sector === "INDEX"))) want.add(b.ticker); }
     else if (page === "jarvis") { (st.picks || []).slice(0, 6).forEach((p) => want.add(p.ticker)); }
     else if (page === "history" && st.tt) { (st.picks || []).forEach((p) => want.add(p.ticker)); }
@@ -1105,7 +1397,8 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
     return want;
   }
   function placeTags(st) {
-    const want = wantedTags(st), picks = new Map((st.picks || []).map((p) => [p.ticker, p])), items = [];
+    const want = wantedTags(st), items = [];
+    const picks = st.tt ? new Map((st.picks || []).map((p) => [p.ticker, p])) : trackedMap(st, Object.keys(STRAT_WORLD).find((k) => STRAT_WORLD[k] === G.world));
     for (const t of want) {
       const b = G.byTicker.get(t);
       if (!b) continue;
@@ -1116,13 +1409,14 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
         G.tagsEl.appendChild(el); G.tags.set(t, el);
       }
       const p = picks.get(t), isFocus = t === st.focus && G.route.page === "command";
-      const cert = b.certainty == null ? (b.kind === "low" ? "" : "—") : Math.round(b.certainty * 100) + "%";
-      const key = `${t}|${b.dir}|${cert}|${p?.status}|${isFocus}|${b.kind}`;
+      const bare = b.world && b.world !== "scan" && !p;
+      const cert = b.certainty == null ? (b.kind === "low" || b.world !== "scan" && b.world ? "" : "—") : Math.round(b.certainty * 100) + "%";
+      const key = `${t}|${b.dir}|${cert}|${p?.status}|${isFocus}|${b.kind}|${b.world}`;
       if (el._key !== key) {
         el._key = key;
         el.className = `ntag ${p ? p.status : b.kind === "low" ? "ghost low" : "ghost"}${isFocus ? " is-focus" : ""}`;
         const up = (b.dir ?? 1) > 0;
-        el.innerHTML = b.kind === "low" || b.kind === "index" ? `<b>${t}</b>${cert ? `<span class="c">${cert}</span>` : ""}` : `<span class="dir ${up ? "calls" : "puts"}"><svg aria-hidden="true"><use href="#${up ? "i-up" : "i-down"}"/></svg></span><b>${t}</b><span class="c">${cert}</span>`;
+        el.innerHTML = b.kind === "low" || b.kind === "index" || bare ? `<b>${t}</b>${cert ? `<span class="c">${cert}</span>` : ""}` : `<span class="dir ${up ? "calls" : "puts"}"><svg aria-hidden="true"><use href="#${up ? "i-up" : "i-down"}"/></svg></span><b>${t}</b><span class="c">${cert}</span>`;
         el._w = el.offsetWidth || 70;
       }
       items.push({ t, b, el, p, isFocus, prio: (isFocus ? 10 : 0) + (b === G.hover ? 5 : 0) + (p ? 2 : 0) + b.f });
@@ -1255,7 +1549,7 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
       }
       const b = PASSIVE.has(page) ? null : hitBuilding(x, y);
       G.hover = b;
-      G.hoverWedge = !b && (page === "command" || page === "sector") ? wedgeIndexAt(x, y) : -2;
+      G.hoverWedge = !b && G.world === "scan" && (page === "command" || page === "sector") ? wedgeIndexAt(x, y) : -2;
       if (page === "sector" && G.hoverWedge >= 0 && G.districts[G.hoverWedge].sector === G.route.sector) G.hoverWedge = -2;
       cv.style.cursor = b || G.hoverWedge > -2 ? "pointer" : "";
       showTip(b, x, y);
@@ -1271,7 +1565,7 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
       if (PASSIVE.has(page)) return;
       const b = hitBuilding(ev.clientX, ev.clientY);
       if (b) { G.opts.onNeuron(b.ticker); return; }
-      if (page === "command" || page === "sector") {
+      if (G.world === "scan" && (page === "command" || page === "sector")) {
         const wi = wedgeIndexAt(ev.clientX, ev.clientY);
         const sec = wi === -1 ? "INDEX" : wi >= 0 ? G.districts[wi].sector : null;
         if (sec && !(page === "sector" && sec === G.route.sector)) G.opts.onRegion(sec);
@@ -1303,7 +1597,7 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
       const g = groundAt(ev.clientX, ev.clientY, CAM.ty.t);
       if (g && page !== "ticker") { G.userMoved = true; CAM.tx.set(g[0] + (CAM.tx.t - g[0]) * kk); CAM.tz.set(g[2] + (CAM.tz.t - g[2]) * kk); clampTarget(); }
       CAM.zoom.set(z1);
-      if (page === "command" && dy < 0 && z0 <= 0.42) {
+      if (page === "command" && G.world === "scan" && dy < 0 && z0 <= 0.42) {
         const wi = wedgeIndexAt(ev.clientX, ev.clientY);
         const sec = districtAt(CAM.tx.t, CAM.tz.t) || (wi === -1 ? "INDEX" : wi >= 0 ? G.districts[wi].sector : null);
         if (sec) { G.wheelLock = now + 700; G.keepCam = true; G.opts.onRegion(sec); }
@@ -1336,12 +1630,12 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
     if (G.shocks.length > 12) G.shocks.shift();
   }
   function mood(m) { G.mood = m; }
-  function weather(kind) { FOG_T.set(SKY[kind] || SKY.calm); }
+  function weather(kind) { G.sky = kind; if (G.world === "scan") FOG_T.set(SKY[kind] || SKY.calm); }
   function measure() { G.area = G.opts.areaFor(G.route); G.blocked = G.opts.blocked ? G.opts.blocked(G.route) : []; }
   function look(ticker) {
     if (G.route.page !== "command") return;
     const b = G.byTicker.get(ticker);
-    if (!b) return;
+    if (!b) { const w = G.fly ? null : worldFor(ticker, G.opts.getState()); if (w && w !== G.world) fly(w); return; }
     CAM.yaw.set(nearestAngle(Math.atan2(b.x, b.z), CAM.yaw.v));
     G.lastInteract = performance.now() + 4000;
   }
@@ -1359,7 +1653,7 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
 
   let last = 0;
   function frame(t) {
-    const dt = Math.min(0.05, last ? (t - last) / 1000 : 0.016);
+    const dt = Math.min(0.25, last ? (t - last) / 1000 : 0.016);
     last = t;
     stepParallax(dt);
     if (G.ok && !gl.isContextLost()) draw(t, dt);
@@ -1385,7 +1679,11 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
   }
 
   window.World = {
-    init, sync, view, event, mood, weather, measure, look, P,
+    init, sync, view, event, mood, weather, measure, look, P, fly,
+    worlds: Object.fromEntries(Object.entries(WORLDS).map(([k, w]) => [k, { name: w.name, short: w.short, color: rgbStr(w.cy) }])),
+    get world() { return G.world; },
+    get flying() { return !!G.fly; },
+    get cam() { return Object.fromEntries(Object.entries(CAM).map(([k, v]) => [k, +v.v.toFixed(3)])); },
     relayout: layout,
     get busy() { return CAM.zoom.busy || CAM.cx.busy || CAM.tx.busy; },
   };

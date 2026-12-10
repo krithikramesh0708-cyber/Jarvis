@@ -291,6 +291,7 @@ class Engine:
         self.strat_state = {"status": "waiting", "note": "", "skipped": []}
         self._budget_sent = None
         self.top_keys: list[str] = []      # the day's top MAX_TRADES setups (the budget trades)
+        self.earn_cal: list[dict] = []     # earnings around today, for the dashboard's earnings city
         self.last_res: dict | None = None
         self.regime_ref = X.load_regimes()
         self.regime: dict | None = None
@@ -352,7 +353,7 @@ class Engine:
             "premarket": self.premarket, "recap": self.recap, "health": self.health,
             "settings": ST.get(), "gate_live": self.gate_live(),
             "strats": self.strats, "strat_info": SG.INFO, "strat_state": self.strat_state,
-            "budget": self.budget_state(), "top_odds": SG.top_odds(),
+            "budget": self.budget_state(), "top_odds": SG.top_odds(), "earn_cal": self.earn_cal,
         }
 
     # ------------------------------------------------------------ news + options callbacks
@@ -706,6 +707,10 @@ class Engine:
         if C.STRAT_EARNINGS:
             try:
                 names = SG.earnings_names(day, prev)
+                try:
+                    self.earn_cal = SG.earnings_window(day, prev, set(C.SECTOR_OF))
+                except Exception as e:  # the city is decoration; never let it stop the setups
+                    print(f"earnings window: {e}", flush=True)
                 if not self.replay:
                     names |= {e["ticker"] for e in self.wire.calendar.get("earnings", [])
                               if e.get("when") == "before open"}
@@ -792,7 +797,8 @@ class Engine:
             else:
                 self.label(p)
         self.assign_budget(self.tracked())
-        self.emit("strats", {"strats": self.strats, "state": self.strat_state, "budget": self.budget_state()})
+        self.emit("strats", {"strats": self.strats, "state": self.strat_state, "budget": self.budget_state(),
+                             "earn_cal": self.earn_cal})
         for p in tagged:
             self.emit("pick", p)
 
