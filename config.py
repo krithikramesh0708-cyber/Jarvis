@@ -1,0 +1,102 @@
+"""Settings for the ORB scanner. Change these to change what it looks for."""
+from datetime import time
+
+# Index ETFs: tight option spreads, but ORB on them alone nets to about zero
+# after costs in replications, so they have to earn their rank like anything else.
+INDEX_ETFS = ["SPY", "QQQ", "IWM"]
+
+# Liquid, optionable US stocks by sector (the sector sets where a stock sits on the HUD
+# radar). The scanner skips any ticker Yahoo has no data for.
+SECTORS = {
+    "MEGA TECH": [
+        "AAPL", "MSFT", "NVDA", "AMZN", "META", "GOOGL", "TSLA", "AVGO", "NFLX", "ORCL",
+    ],
+    "SEMIS": [
+        "AMD", "MU", "INTC", "QCOM", "ARM", "TSM", "SMCI", "MRVL", "ON", "NXPI", "TXN",
+        "ADI", "LRCX", "AMAT", "KLAC", "ASML", "WDC", "STX",
+    ],
+    "SOFTWARE": [
+        "ADBE", "CRM", "NOW", "SNOW", "SHOP", "PLTR", "CRWD", "PANW", "ZS", "NET", "DDOG",
+        "OKTA", "MDB", "TEAM", "WDAY", "INTU", "TTD", "APP", "PATH", "AI", "SNPS", "CDNS",
+        "UBER", "LYFT", "ABNB", "DASH", "SPOT", "PINS", "SNAP", "RBLX", "U", "ROKU", "RDDT",
+        "DELL", "HPQ", "HPE", "IBM", "CSCO", "ANET",
+    ],
+    "HIGH BETA": [
+        "COIN", "MSTR", "HOOD", "SOFI", "PYPL", "XYZ", "AFRM", "UPST", "MARA", "RIOT",
+        "CLSK", "NU", "IONQ", "RGTI", "QBTS", "SOUN", "BBAI", "RKLB", "ASTS", "LUNR",
+        "JOBY", "ACHR", "HIMS", "TEM", "OKLO", "SMR", "VST", "CEG", "NRG", "CVNA", "DJT",
+    ],
+    "CONSUMER": [
+        "WMT", "TGT", "COST", "HD", "LOW", "NKE", "SBUX", "MCD", "DIS", "LULU", "ULTA",
+        "DECK", "CROX", "ONON", "CELH", "CMG", "CAVA", "CHWY", "ETSY", "EBAY", "BBY", "GME",
+        "AMC", "DKNG", "MGM", "WYNN", "LVS", "CZR", "KO", "PEP", "PG",
+    ],
+    "AUTOS": [
+        "F", "GM", "RIVN", "LCID", "NIO",
+    ],
+    "FINANCE": [
+        "JPM", "BAC", "C", "WFC", "GS", "MS", "SCHW", "V", "MA", "AXP",
+    ],
+    "ENERGY": [
+        "XOM", "CVX", "OXY", "SLB", "COP", "FCX", "NEM", "CLF", "AA", "VALE", "ENPH",
+        "FSLR", "RUN", "PLUG",
+    ],
+    "HEALTH": [
+        "LLY", "NVO", "UNH", "PFE", "MRK", "JNJ", "ABBV", "CVS", "MRNA", "BMY", "GILD",
+        "AMGN", "REGN", "VRTX", "ISRG",
+    ],
+    "INDUSTRIAL": [
+        "BA", "CAT", "DE", "GE", "LMT", "RTX", "UPS", "FDX", "DAL", "UAL", "AAL", "LUV",
+        "CCL", "RCL", "NCLH", "T", "VZ", "TMUS", "CMCSA",
+    ],
+    "INTL": [
+        "BABA", "JD", "PDD", "BIDU", "SE", "MELI",
+    ],
+}
+STOCKS = [t for tickers in SECTORS.values() for t in tickers]
+
+UNIVERSE = list(dict.fromkeys(INDEX_ETFS + STOCKS))
+SECTOR_OF = {t: s for s, ts in SECTORS.items() for t in ts} | {t: "INDEX" for t in INDEX_ETFS}
+
+# Opening range: the first 5-minute bar (9:30-9:35 ET).
+OR_START = time(9, 30)
+
+# Filters, mostly from the stocks-in-play ORB study (Zarattini, Barbon & Aziz 2024).
+MIN_PRICE = 5.0
+MIN_AVG_DAILY_VOLUME = 1_000_000
+MIN_ATR_DOLLARS = 0.50
+MIN_ATR_PCT = 0.012           # skip sleepy stocks; not applied to index ETFs
+MIN_RVOL = 1.0                # first-5-minute volume at least its 14-day normal
+RVOL_LOOKBACK_DAYS = 14
+DOJI_BODY_RATIO = 0.10        # first candle body under 10% of its range = no direction
+
+# Trade plan, used for the alert levels and for grading past setups.
+TRIGGER_DEADLINE = time(12, 0)    # a breakout after this doesn't count
+EXIT_DEADLINE = time(15, 30)      # be flat by 3:30 PM
+TARGET_OR_MULTIPLE = 0.5          # target = breakout level +/- 0.5x the opening range
+# Stop = middle of the opening range, so the target equals the stop distance (1:1, 1R).
+# Out-of-sample research (research/): 1:1 gives the highest honest hit rate, ~50-55% for the top 5.
+
+HISTORY_YEARS = 3    # Alpaca history used for certainty (see history.py)
+
+TOP_N = 10           # how many setups to show
+ENRICH_N = 25        # how many top candidates get the slower earnings/options lookups
+MAX_DTE_WARN = 3     # warn when the nearest option expiry is further out than this
+
+# Score weights. Relative volume dominates because it has the strongest evidence.
+W_RVOL = 1.0          # times log2(relative volume): 2x -> +1, 8x -> +3, 32x -> +5
+W_BODY = 1.0          # times (candle body / range - 0.5)
+W_CLOSE_LOC = 0.5     # times (how close the candle closed to its extreme - 0.5)
+# Setup that held up out of sample: heavy opening volume plus a real opening range.
+STRONG_RVOL = 4.0
+STRONG_OR_ATR = 0.4
+W_STRONG = 1.0       # added to the score when rvol >= STRONG_RVOL and or_atr > STRONG_OR_ATR
+# Slight preference for names whose options trade tightest.
+LIQUID_NAMES = {"SPY", "QQQ", "IWM", "NVDA", "TSLA", "AAPL", "AMD", "AMZN", "META", "MSFT", "PLTR",
+                "COIN", "GOOGL", "NFLX", "AVGO", "MSTR", "SMCI", "MU", "INTC", "BA", "UBER", "SOFI"}
+W_LIQUID = 0.2
+W_SPY = 0.4           # +0.4 if SPY's first candle points the same way, -0.4 if opposite
+WIDE_OR_ATR = 0.6     # opening range already > 60% of a normal day's range...
+PENALTY_WIDE_OR = 0.5
+TINY_OR_ATR = 0.05    # opening range < 5% of a normal day's range...
+PENALTY_TINY_OR = 0.3
