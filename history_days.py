@@ -12,7 +12,13 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+import config as C
 from outcomes import TRIGGERED
+
+_T, _F = C.TRIGGER_DEADLINE, C.EXIT_DEADLINE
+CUTOFF_WORDS = "noon" if (_T.hour, _T.minute) == (12, 0) else f"{_T.hour % 12 or 12}:{_T.minute:02d}"
+EXIT_WORDS = (f"{C.EXIT_AFTER_MIN} min after entry" if C.EXIT_AFTER_MIN
+              else f"{_F.hour % 12 or 12}:{_F.minute:02d}")
 
 CODE = {"win": "w", "loss": "l", "timeout": "t", "no_trigger": "n", "skip": "n"}
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"]
@@ -76,7 +82,7 @@ def lessons(day: pd.DataFrame, long: dict) -> tuple[str, list[str]]:
     tag = ""
 
     if trig.empty:
-        return "No breakouts", ["Nothing in the top setups broke out before noon. Opens like this "
+        return "No breakouts", ["Nothing in the top setups broke out before " + CUTOFF_WORDS + ". Opens like this "
                                 "usually mean a range-bound day, and the right trade was none."]
 
     # trades that went with SPY vs against it
@@ -152,11 +158,11 @@ def lessons(day: pd.DataFrame, long: dict) -> tuple[str, list[str]]:
     if len(outs) >= 2 and len(outs) >= len(trig) / 4:
         names = ", ".join(f"{r.ticker} {r.r:+.1f}R" for r in outs.sort_values("r", ascending=False).head(3).itertuples())
         ar = float(outs["r"].mean())
-        how = ("They were up at 3:30, so scaling out partway to target would have banked it." if ar > 0.4 else
+        how = (f"They were up at {EXIT_WORDS}, so scaling out partway to target would have banked it." if ar > 0.4 else
                "They drifted back toward the stop, so cutting a stalled breakout early would have saved risk." if ar < -0.3 else
                "They went nowhere, tying up the premium while time decay ate it.")
         notes.append((0.62 + 0.1 * (len(outs) >= len(trig) / 2),
-                      f"{len(outs)} broke out but never reached target or stop by 3:30 ({names}). {how}"))
+                      f"{len(outs)} broke out but never reached target or stop by {EXIT_WORDS} ({names}). {how}"))
         if len(outs) >= len(trig) / 2:
             tag = tag or "Breakouts stalled"
 
@@ -242,7 +248,7 @@ def build(hist: pd.DataFrame, top_n: int) -> dict | None:
     trig = top[top["result"].isin(TRIGGERED)]
     daily_hits = top.groupby(level=0)["result"].apply(lambda s: int((s == "win").sum()))
     return {
-        "top_n": top_n, "days": days, "patterns": pats,
+        "top_n": top_n, "days": days, "patterns": pats, "long": long,
         "total": {"days": len(days), "setups": len(top), "triggered": len(trig),
                   "hits": int((trig["result"] == "win").sum()),
                   "win": float((trig["result"] == "win").mean()) if len(trig) else None,

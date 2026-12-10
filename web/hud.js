@@ -26,6 +26,13 @@ const simNow = () => { const c = S.clock; if (!c) return Date.now(); return c.fr
 const mkClock = (c) => ({ now: Date.parse(c.now), recv: Date.now(), speed: c.speed || 1, frozen: !!c.frozen });
 const pickOf = (t) => S.picks.find((p) => p.ticker === t);
 const STATUS = { armed: "Armed", triggered: "Triggered", win: "Target", loss: "Stopped", timeout: "Flat 3:30", no_trigger: "Expired" };
+// Trade-plan clock from config.py (sent as S.rules); defaults match config if it's missing.
+const RULES = () => S.rules || { trigger_min: 720, trigger: "12:00", trigger_words: "noon", flat: "3:30", exit_words: "flat by 3:30", timeout_label: "Flat 3:30" };
+function applyRules() {
+  const R = RULES();
+  STATUS.timeout = R.timeout_label;
+  if (RIB.cut !== R.trigger_min) { RIB.cut = R.trigger_min; RIB.dirty = true; }
+}
 const chip = (st) => `<span class="chip ${st}">${STATUS[st] || st}</span>`;
 const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) }).then((r) => r.json()).catch(() => ({}));
 const title = (s) => String(s || "").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
@@ -315,7 +322,7 @@ function renderHistDay() {
     <div><div class="hd-h">What it showed</div><ul class="hd-lessons">${day.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>
     <div><div class="hd-h">The top ${day.picks.length}<em>vol and range: first 5 minutes vs normal</em></div><div class="hd-rows">${rows}</div></div>
     <button class="dive-btn" data-hask>${icon("i-dive")}Ask Jarvis about this day</button>
-    <div class="hd-note">Simulated on 5-minute bars: entry on the breakout before noon, stop at the other side of the opening range, target at 1R (1:1). One day is a small sample; the patterns under the city show what holds over all ${H.data.total.days}.</div>
+    <div class="hd-note">Simulated on 5-minute bars: entry on the breakout before ${RULES().trigger_words}, stop at the middle of the opening range, target at 1R (1:1), otherwise out ${RULES().exit_words}. One day is a small sample; the patterns under the city show what holds over all ${H.data.total.days}.</div>
   </div>`;
 }
 
@@ -348,6 +355,7 @@ function connect() {
     const keep = route.page === "ticker" ? route.ticker : null;
     Object.assign(S, d);
     if (keep) S.focus = keep;
+    applyRules();
     S.clock = mkClock(d.clock);
     World.sync();
     renderAll();
@@ -786,7 +794,8 @@ function ribbonTip(hit) {
   } else if (hit.kind === "or") {
     html = `<b>Opening range</b> · 9:30–9:35<br>The setups break out of this first 5-minute candle.`;
   } else if (hit.kind === "cut") {
-    html = `<b>Triggers close</b> · 12:00<br>A breakout after noon doesn't count. Trades already open keep running to target or stop.`;
+    const R = RULES();
+    html = `<b>Triggers close</b> · ${R.trigger}<br>A breakout after ${R.trigger_words} doesn't count. Trades already open keep running to target or stop, ${R.exit_words}.`;
   }
   tip.innerHTML = html;
   tip.hidden = false;

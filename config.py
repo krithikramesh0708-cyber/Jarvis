@@ -73,6 +73,11 @@ DOJI_BODY_RATIO = 0.10        # first candle body under 10% of its range = no di
 # Trade plan, used for the alert levels and for grading past setups.
 TRIGGER_DEADLINE = time(12, 0)    # a breakout after this doesn't count
 EXIT_DEADLINE = time(15, 30)      # be flat by 3:30 PM
+EXIT_AFTER_MIN = None             # or minutes: also exit this long after the trigger bar starts
+# Time-rule test 2026-12-10 (research/time_rules.py, chosen on 2023-12..2025-12, judged on the
+# last 12 months): best combo 9:45 cutoff / flat 15:30 hit 50.6% vs 50.1% now, avg R 0.048 vs
+# 0.054, 3.6 vs 4.2 hits/day. Too small to beat the +2-point bar, so 12:00 / 15:30 stays.
+# Shorter holds (45/60 min, flat 11:00/12:00) all lowered the hit rate.
 TARGET_OR_MULTIPLE = 0.5          # target = breakout level +/- 0.5x the opening range
 # Stop = middle of the opening range, so the target equals the stop distance (1:1, 1R).
 # Out-of-sample research (research/): 1:1 gives the highest honest hit rate, ~50-55% for the top 5.

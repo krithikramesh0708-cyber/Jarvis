@@ -32,6 +32,7 @@ import yfinance as yf
 
 import alpaca
 import config as C
+from outcomes import exit_time
 import data
 import jarvis
 import news
@@ -106,8 +107,9 @@ def track(bars: pd.DataFrame | None, pick: dict, now: pd.Timestamp):
     """Where a setup stands on 1-minute bars up to `now`.
 
     Same rules as the backtest (outcomes.simulate): it triggers when price trades through
-    the breakout level before noon, the trigger bar is judged by its close, and after that
-    a bar touching both stop and target counts as the stop. Flat at 3:30 PM.
+    the breakout level before TRIGGER_DEADLINE, the trigger bar is judged by its close, and
+    after that a bar touching both stop and target counts as the stop. Flat at EXIT_DEADLINE
+    (or EXIT_AFTER_MIN after the trigger, if set).
     Returns (status, event_time, R).
     """
     up = pick["dir"] > 0
@@ -116,7 +118,7 @@ def track(bars: pd.DataFrame | None, pick: dict, now: pd.Timestamp):
     if bars is None or bars.empty:
         return ("armed" if now.time() < C.TRIGGER_DEADLINE else "no_trigger"), None, 0.0
     b = bars[(bars.index.time >= dtime(9, 35)) & (bars.index <= now)]
-    triggered, last = None, None
+    triggered, last, exit_at = None, None, C.EXIT_DEADLINE
     for ts, h, l, c in zip(b.index, b["High"].to_numpy(), b["Low"].to_numpy(),
                            b["Close"].to_numpy()):
         t = ts.time()
@@ -126,13 +128,14 @@ def track(bars: pd.DataFrame | None, pick: dict, now: pd.Timestamp):
             if not (h > entry if up else l < entry):
                 continue
             triggered = ts
+            exit_at = exit_time(ts.floor("5min"))  # same clock as the 5-minute backtest
             if (c <= stop) if up else (c >= stop):
                 return "loss", ts, -1.0
             if (c >= target) if up else (c <= target):
                 return "win", ts, abs(target - entry) / risk
             last = c
             continue
-        if t >= C.EXIT_DEADLINE:
+        if t >= exit_at:
             return "timeout", ts, ((last - entry) if up else (entry - last)) / risk
         if (l <= stop) if up else (h >= stop):
             return "loss", ts, -1.0
@@ -142,7 +145,7 @@ def track(bars: pd.DataFrame | None, pick: dict, now: pd.Timestamp):
     if triggered is None:
         return ("armed" if now.time() < C.TRIGGER_DEADLINE else "no_trigger"), None, 0.0
     r_now = ((last - entry) if up else (entry - last)) / risk
-    if now.time() >= C.EXIT_DEADLINE:
+    if now.time() >= exit_at:
         return "timeout", now, r_now
     return "triggered", triggered, r_now
 
@@ -183,6 +186,22 @@ def next_open(now: pd.Timestamp) -> pd.Timestamp:
     return d
 
 
+def _hm(t: dtime) -> str:
+    return f"{t.hour % 12 or 12}:{t.minute:02d}"
+
+
+def rules() -> dict:
+    """The trade-plan clock from config, worded for the dashboard."""
+    trig, flat = C.TRIGGER_DEADLINE, C.EXIT_DEADLINE
+    words = "noon" if trig == dtime(12, 0) else _hm(trig)
+    after = C.EXIT_AFTER_MIN
+    return {"trigger_min": trig.hour * 60 + trig.minute, "trigger": _hm(trig), "trigger_words": words,
+            "flat_min": flat.hour * 60 + flat.minute, "flat": _hm(flat), "exit_after_min": after,
+            "exit_words": (f"{after} min after entry (flat by {_hm(flat)} at the latest)" if after
+                           else f"flat by {_hm(flat)}"),
+            "timeout_label": f"Out after {after}m" if after else f"Flat {_hm(flat)}"}
+
+
 def phase_of(now: pd.Timestamp) -> dict:
     day = now.normalize()
     at = lambda h, m: day + pd.Timedelta(hours=h, minutes=m)
@@ -195,12 +214,13 @@ def phase_of(now: pd.Timestamp) -> dict:
     if now < at(9, 36):
         return {"phase": "or", "label": "Opening range", "until": at(9, 36).isoformat(),
                 "until_label": "Scan in"}
-    if now < at(12, 0):
-        return {"phase": "hunt", "label": "Hunting breakouts", "until": at(12, 0).isoformat(),
-                "until_label": "Triggers close in"}
-    if now < at(15, 30):
-        return {"phase": "manage", "label": "Managing", "until": at(15, 30).isoformat(),
-                "until_label": "Flat by 3:30 in"}
+    trig, flat = C.TRIGGER_DEADLINE, C.EXIT_DEADLINE
+    if now < at(trig.hour, trig.minute):
+        return {"phase": "hunt", "label": "Hunting breakouts",
+                "until": at(trig.hour, trig.minute).isoformat(), "until_label": "Triggers close in"}
+    if now < at(flat.hour, flat.minute):
+        return {"phase": "manage", "label": "Managing", "until": at(flat.hour, flat.minute).isoformat(),
+                "until_label": f"Flat by {_hm(flat)} in"}
     return {"phase": "close", "label": "Closing", "until": at(16, 0).isoformat(),
             "until_label": "Bell in"}
 
@@ -283,6 +303,7 @@ class Engine:
             "sectors": list(C.SECTORS) + ["INDEX"],
             "universe": {**C.SECTORS, "INDEX": list(C.INDEX_ETFS)},
             "history_ready": self.history_json is not None,
+            "rules": rules(),
         }
 
     # ------------------------------------------------------------ news + options callbacks
@@ -537,10 +558,12 @@ class Engine:
             self.log_event(f"{pre}stopped out at ${p['stop']:.2f} (-1R).", [t],
                            speak=f"{t} stopped out.", ts=ts)
         elif status == "timeout":
-            self.log_event(f"{t} still open at 3:30 PM: flat at {r:+.2f}R.", [t], level="watch",
+            why = (f"{C.EXIT_AFTER_MIN} min after entry" if C.EXIT_AFTER_MIN and ts is not None
+                   and ts.time() < C.EXIT_DEADLINE else f"{_hm(C.EXIT_DEADLINE)} PM")
+            self.log_event(f"{t} still open at {why}: flat at {r:+.2f}R.", [t], level="watch",
                            ts=ts)
         elif status == "no_trigger":
-            self.log_event(f"{t} never broke out before noon; setup expired.", [t], level="info",
+            self.log_event(f"{t} never broke out before {rules()['trigger_words']}; setup expired.", [t], level="info",
                            ts=ts)
 
     # ------------------------------------------------------------ market strip

@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS · ORB options desk</title>
+<meta name="theme-color" content="#03070b">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%23ff5a45' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23ff5a45'/%3E%3C/svg%3E">
+<link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/michroma-400-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/hud.css">
+</head>
+<body class="boot" data-page="command">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-speaker" viewBox="0 0 20 20"><path d="M3 8v4h3l4 3.5v-11L6 8H3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13 7.2a4 4 0 0 1 0 5.6M15.2 5a7 7 0 0 1 0 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 20 20"><path d="M3 8v4h3l4 3.5v-11L6 8H3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13.5 8l4 4m0-4l-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-send" viewBox="0 0 20 20"><path d="M10 16V4.5M4.5 10L10 4.5 15.5 10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M13 4.5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h.5" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2.2L14.5 13.5h-13L8 2.2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 6.5v3.2M8 11.6v.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-up" viewBox="0 0 10 10"><path d="M5 1.5L9 8.5H1z" fill="currentColor"/></symbol>
+  <symbol id="i-down" viewBox="0 0 10 10"><path d="M5 8.5L1 1.5h8z" fill="currentColor"/></symbol>
+  <symbol id="i-clear" viewBox="0 0 20 20"><path d="M4 6h12M8 6V4h4v2M6 6l.8 10h6.4L14 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-back" viewBox="0 0 20 20"><path d="M12 4.5L6.5 10l5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-dive" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="10" cy="10" r="2.4" fill="currentColor"/><path d="M10 1.5v2.5M10 16v2.5M1.5 10H4M16 10h2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 20 20"><path d="M4 10h11M10.5 5.5L15 10l-4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<canvas id="brain" aria-label="3D city of today's scan. Each district is a sector and each building a stock; taller towers have higher certainty. Click a district to enter it, click a tower to go inside."></canvas>
+<div class="tags" id="tags"></div>
+
+<header class="top slab" id="top">
+  <div class="brand">
+    <span class="mark" aria-hidden="true"><i></i><i></i><b></b></span>
+    <span class="brand-name">JARVIS</span>
+  </div>
+  <nav class="nav" id="nav" aria-label="Pages">
+    <span class="nav-ind" id="nav-ind" aria-hidden="true"></span>
+    <button data-go="jarvis">Jarvis</button>
+    <button data-go="command" aria-current="page">Deck</button>
+    <button data-go="wire">Wire</button>
+    <button data-go="history">History</button>
+  </nav>
+  <div class="mode" id="mode"><span class="mode-dot"></span><span id="mode-text">Connecting</span></div>
+  <div class="phase">
+    <span class="phase-label" id="phase-label">—</span>
+    <span class="phase-count"><span id="phase-until-label"></span> <span class="num" id="phase-count"></span></span>
+  </div>
+  <div class="strip" id="strip" aria-label="Market"></div>
+  <div class="clock num" id="clock">--:--:--</div>
+  <button class="icon-btn" id="voice-btn" aria-pressed="true" aria-label="Voice alerts" title="Voice alerts (V)">
+    <svg><use href="#i-speaker"/></svg>
+  </button>
+  <span class="link" id="link" title="Connecting"></span>
+</header>
+
+<div class="world" id="world">
+  <div class="rig" id="rig">
+
+    <!-- DECK: setups wired into the city, the session ribbon under it, the focused setup and the wire on the right -->
+    <section class="scene" data-scene="command" aria-label="Deck">
+      <div class="slab picks" data-d="1" data-base="rotateY(9deg)" style="transform-origin:100% 50%">
+        <div class="panel-head"><h2>Setups</h2><span class="head-note" id="picks-note"></span></div>
+        <div class="score" id="counts" aria-label="Setups by status"></div>
+        <div class="picks-list" id="picks-list" role="list"></div>
+      </div>
+      <div class="brain-slot hud" data-d="0.7">
+        <div class="hud-tl stat" id="core-stat"></div>
+        <div class="hud-tr stat right" id="track"></div>
+        <div class="hud-center" id="radar-msg"></div>
+        <div class="hud-bc legend-note">Drag to orbit · right-drag or WASD to move · scroll to zoom · click a tower to go inside</div>
+      </div>
+      <div class="ribbon" id="ribbon" data-d="0.82" data-base="rotateX(7deg)" style="transform-origin:50% 100%">
+        <div class="ribbon-head">
+          <h3>Session</h3>
+          <span class="ribbon-phase" id="ribbon-phase"></span>
+          <span class="ribbon-stats" id="ribbon-stats"></span>
+        </div>
+        <canvas class="ribbon-cv" id="ribbon-cv" aria-label="Today's session: news flow, economic data, and when each setup triggered"></canvas>
+      </div>
+      <form class="deck-ask" id="deck-ask" data-d="0.86" autocomplete="off">
+        <span class="orb" data-state="idle" aria-hidden="true"><i></i><i></i><b></b></span>
+        <input id="deck-input" placeholder="Ask Jarvis anything. Why did NVDA just drop?" aria-label="Ask Jarvis">
+        <kbd class="ask-key" aria-hidden="true">/</kbd>
+        <button class="send" type="submit" aria-label="Ask"><svg><use href="#i-send"/></svg></button>
+      </form>
+      <div class="slab deck-focus" data-d="1.12" data-base="rotateY(-9deg)" style="transform-origin:0% 50%">
+        <div class="deck-focus-in" id="deck-focus"></div>
+      </div>
+      <div class="slab deck-wire" data-d="1.22" data-base="rotateY(-9deg)" style="transform-origin:0% 50%">
+        <div class="panel-head"><h2>Wire</h2><span class="head-note">latest</span><button class="text-btn" data-go="wire">Open<svg><use href="#i-arrow"/></svg></button></div>
+        <ol class="mini-feed" id="deck-wire"></ol>
+      </div>
+    </section>
+
+    <!-- SECTOR: one region of the brain, up close -->
+    <section class="scene" data-scene="sector" aria-label="Sector">
+      <div class="slab sector-panel" data-d="1" data-base="rotateY(7deg)" style="transform-origin:100% 50%">
+        <div class="sector-head" id="sector-head"></div>
+        <div class="sector-list" id="sector-list" role="list"></div>
+      </div>
+      <div class="brain-slot hud" data-d="0.7">
+        <div class="hud-tl crumbs" id="sector-crumbs"></div>
+        <div class="hud-bl"><span class="legend-note">Click a tower to go inside · WASD to fly around · scroll out or Esc to go back</span></div>
+      </div>
+    </section>
+
+    <!-- TICKER: inside one tower -->
+    <section class="scene" data-scene="ticker" aria-label="Ticker">
+      <div class="slab tk-main" data-d="1" data-base="rotateY(7deg)" style="transform-origin:100% 50%">
+        <div class="focus-scroll" id="tk-main"></div>
+      </div>
+      <div class="brain-slot hud" data-d="0.6">
+        <div class="hud-tl crumbs" id="tk-crumbs"></div>
+        <div class="hud-bl"><span class="legend-note">Scroll out or press Esc to go back</span></div>
+      </div>
+      <div class="slab tk-chart" data-d="0.9" data-base="rotateX(8deg)" style="transform-origin:50% 100%">
+        <div class="panel-head"><h2>Price</h2><span class="head-note" id="tk-chart-note"></span></div>
+        <div class="tk-chart-in"><canvas class="chart" id="tk-chart"></canvas></div>
+      </div>
+      <div class="slab tk-opts" data-d="1.12" data-base="rotateY(-6deg)" style="transform-origin:0% 50%">
+        <div class="focus-scroll" id="tk-opts"></div>
+      </div>
+    </section>
+
+    <!-- WIRE: the full feed, the brain dimmed off to the side -->
+    <section class="scene" data-scene="wire" aria-label="Wire">
+      <div class="brain-slot hud" data-d="0.7">
+        <div class="hud-tl"><h2>Wire</h2><div class="core-sub">Click any ticker to dive into it</div></div>
+      </div>
+      <div class="slab wire-today" data-d="1.08" data-base="rotateY(7deg)" style="transform-origin:100% 50%">
+        <div class="panel-head"><h2>Today</h2></div>
+        <div class="wire-today-in"><div class="today-list"></div></div>
+        <div class="panel-head sub"><h2>Sources</h2></div>
+        <div class="source-list" id="source-list"></div>
+      </div>
+      <div class="slab wire-main" data-d="1" data-base="rotateY(-4deg)" style="transform-origin:0% 50%">
+        <div class="panel-head">
+          <div class="tabs" role="tablist" id="feed-tabs">
+            <button role="tab" data-f="all" aria-selected="true">All</button>
+            <button role="tab" data-f="signal" aria-selected="false">Signals</button>
+            <button role="tab" data-f="news" aria-selected="false">News</button>
+            <button role="tab" data-f="halt" aria-selected="false">Halts</button>
+            <button role="tab" data-f="macro" aria-selected="false">Macro</button>
+            <button role="tab" data-f="mine" aria-selected="false">My tickers</button>
+          </div>
+          <div class="sources" id="sources"></div>
+        </div>
+        <ol class="feed-list" id="feed-list"></ol>
+      </div>
+    </section>
+
+    <!-- HISTORY: every past day the scanner could have run, how many of its top setups hit, and what each day showed -->
+    <section class="scene" data-scene="history" aria-label="History">
+      <div class="slab hist-cal" data-d="1.08" data-base="rotateY(8deg)" style="transform-origin:100% 50%">
+        <div class="panel-head"><h2>Every day</h2><span class="head-note" id="hist-note"></span></div>
+        <div class="hist-key" id="hist-key" aria-hidden="true"></div>
+        <div class="hist-dow" aria-hidden="true"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span></div>
+        <div class="hist-months" id="hist-months" aria-label="Past trading days: targets hit by the top setups"></div>
+      </div>
+      <div class="brain-slot hud" data-d="0.7">
+        <div class="hud-tl stat" id="hist-stat"></div>
+        <div class="hud-tr stat right" id="hist-recent"></div>
+        <div class="hud-center" id="hist-msg"></div>
+      </div>
+      <div class="slab hist-pat" data-d="0.86" data-base="rotateX(7deg)" style="transform-origin:50% 100%">
+        <div class="panel-head"><h2>What holds across every day</h2><span class="head-note" id="hist-pat-note"></span></div>
+        <div class="hist-pat-grid" id="hist-pat"></div>
+      </div>
+      <div class="slab hist-day" data-d="1.12" data-base="rotateY(-7deg)" style="transform-origin:0% 50%">
+        <div class="focus-scroll" id="hist-day"></div>
+      </div>
+    </section>
+
+    <!-- JARVIS: the brain is its mind; it lights up while it thinks -->
+    <section class="scene" data-scene="jarvis" aria-label="Jarvis">
+      <div class="brain-slot hud" data-d="0.7">
+        <div class="hud-tl"><h2>Jarvis</h2><div class="core-sub" id="jarvis-model"></div></div>
+        <div class="hud-center jarvis-state" id="jarvis-state"></div>
+      </div>
+      <div class="slab jarvis-ctx" data-d="1.1" data-base="rotateX(8deg)" style="transform-origin:50% 100%">
+        <div class="panel-head"><h2>What Jarvis sees</h2></div>
+        <div class="ctx-grid" id="ctx-grid"></div>
+      </div>
+      <div class="slab jarvis" id="jarvis" data-d="1" data-base="rotateY(-6deg)" style="transform-origin:0% 50%">
+        <div class="panel-head">
+          <span class="orb" id="orb" data-state="idle" aria-hidden="true"><i></i><i></i><b></b></span>
+          <h2>Ask Jarvis</h2>
+          <div class="head-actions">
+            <button class="icon-btn small" id="speak-btn" aria-pressed="false" title="Read answers aloud" aria-label="Read answers aloud"><svg><use href="#i-mute"/></svg></button>
+            <button class="icon-btn small" id="clear-btn" title="New conversation" aria-label="New conversation"><svg><use href="#i-clear"/></svg></button>
+          </div>
+        </div>
+        <div class="convo" id="convo" aria-live="polite"></div>
+        <form class="ask" id="ask-form" autocomplete="off">
+          <textarea id="ask-input" rows="1" placeholder="Ask anything. Why did NVDA just drop?" aria-label="Ask Jarvis"></textarea>
+          <kbd class="ask-key" aria-hidden="true">/</kbd>
+          <button class="send" type="submit" aria-label="Send"><svg><use href="#i-send"/></svg></button>
+        </form>
+      </div>
+    </section>
+
+  </div>
+</div>
+
+<div class="rib-tip" id="rib-tip" hidden></div>
+<div class="core-tip" id="radar-tip" hidden></div>
+
+<script src="/city.js"></script>
+<script src="/hud.js"></script>
+</body>
+</html>
