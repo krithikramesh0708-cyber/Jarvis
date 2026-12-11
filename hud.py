@@ -32,6 +32,7 @@ import yfinance as yf
 
 import alpaca
 import config as C
+import voicecmd
 from outcomes import exit_time
 import data
 import jarvis
@@ -303,6 +304,9 @@ class Engine:
         self.fda_cal = load_fda_cal()
         self.book.universe = list(C.UNIVERSE)
         self.jarvis = jarvis.Jarvis(self.context, lambda m: self.emit("jarvis", m))
+        self.jarvis.speak = lambda text: self.voice.say(text, force=True)
+        self.resolver = voicecmd.Resolver()
+        self.prev_cache: dict[str, float] = {}
         self.events: deque = deque(maxlen=200)
         self.picks: list[dict] = []
         self.radar: list[dict] = []
@@ -1413,6 +1417,80 @@ class Engine:
             if s is None or time.time() - self.book.fetched.get(ticker, 0) > 60:
                 threading.Thread(target=self.book.refresh, args=(ticker,), daemon=True).start()
 
+    # ------------------------------------------------------------- voice commands
+    def voice_tickers(self) -> list[str]:
+        """Every stock the dashboard can show: universe, picks, strategy setups, catalysts, FDA dates."""
+        out = [p["ticker"] for p in self.picks] + [p["ticker"] for p in getattr(self, "strats", [])]
+        out += [r.get("ticker") for r in self.runner_list if r.get("ticker")] + [e["ticker"] for e in self.fda_cal]
+        return [t for t in out if t]
+
+    def voice_summary(self, t: str) -> str:
+        """One or two spoken sentences on a stock: price, today's move, and the one thing worth knowing."""
+        name = voicecmd._short(self.wire.names.get(t, ""), t)
+        last, prev = None, None
+        try:
+            b = self.bars_for(t)
+            if b is not None and not b.empty:
+                sess = b[(b.index.time >= dtime(9, 30)) & (b.index.time < dtime(16, 0))]
+                last = float((sess if not sess.empty else b)["Close"].iloc[-1])
+        except Exception:
+            pass
+        if last is None:
+            s = self.book.get(t)
+            if s and s.get("spot"):
+                last = float(s["spot"])
+        key = f"{t}|{self.clock.day:%Y-%m-%d}"
+        if key not in self.prev_cache:  # the last two daily closes before today
+            try:
+                with YF_LOCK:
+                    d = yf.download(t, period="10d", interval="1d", auto_adjust=False, progress=False)
+                d = data._to_dates(d.droplevel(1, axis=1) if isinstance(d.columns, pd.MultiIndex) else d)
+                d = d[d.index < self.clock.day]["Close"].dropna()
+                self.prev_cache[key] = (float(d.iloc[-1]), float(d.iloc[-2])) if len(d) >= 2 else None
+            except Exception:
+                self.prev_cache[key] = None
+        closes = self.prev_cache[key]
+        first = f"Here's {name}."
+        if last is not None and closes and dtime(9, 30) <= self.clock.now().time() and self.clock.now().dayofweek < 5:
+            first = f"Here's {name}, at {voicecmd._money(last)}, {voicecmd._pct(last / closes[0] - 1)}."
+        elif closes:  # before the open: yesterday's close and move
+            move = voicecmd._pct(closes[0] / closes[1] - 1).replace(" today", "")
+            first = f"Here's {name}. It closed last session at {voicecmd._money(closes[0])}, {move}."
+        elif last is not None:
+            first = f"Here's {name}, at {voicecmd._money(last)}."
+        extra = ""
+        p = next((x for x in self.picks if x["ticker"] == t), None) or next((x for x in getattr(self, "strats", []) if x["ticker"] == t), None)
+        status = {"triggered": "it's broken out and the trade is live", "win": "it already hit its target today",
+                  "loss": "it stopped out earlier", "armed": "it's armed and waiting for the breakout",
+                  "waiting": "it's on today's list, waiting for the breakout"}
+        if p and p.get("status") in status:
+            side = "calls" if (p.get("dir") or 0) > 0 else "puts"
+            extra = f"It's one of today's setups for {side}, and {status[p['status']]}."
+        else:
+            hl = self.wire.recent(3, ticker=t)
+            if hl:
+                h = re.sub(r"\$[A-Z]{1,5}\b", "", hl[0]["headline"])
+                h = re.sub(r"\s+", " ", h).strip()
+                h = re.split(r"(?<=[a-z0-9)])[.;] ", h)[0].rstrip(". ")
+                extra = f"Latest headline: {h[:130]}."
+            else:
+                s = self.book.get(t)
+                if s and s.get("expected_move_pct"):
+                    extra = f"Options are pricing about a {s['expected_move_pct'] * 100:.1f} percent move."
+        return f"{first} {extra}".strip()
+
+    def voice_command(self, text: str, focus: str | None) -> dict:
+        r = voicecmd.parse(text, focus, self)
+        if r.get("action", {}) and r["action"].get("type") == "hush":
+            self.voice.stop()
+        if r.get("question"):
+            qid = "v" + uuid.uuid4().hex[:9]
+            r["ask"] = qid
+            self.jarvis.ask(qid, r["question"], voice=True)
+        elif r.get("say"):
+            self.voice.say(r["say"], force=True)
+        return r
+
     def bars_for(self, ticker: str) -> pd.DataFrame | None:
         b = self.bars.get(ticker)
         fresh = time.time() - self.bars_fetched.get(ticker, 0) < (3600 if self.replay else 30)
@@ -1488,7 +1566,11 @@ class Engine:
                 lines.append("5-minute closes (last hour): " + ", ".join(
                     f"{i + pd.Timedelta(minutes=5):%H:%M} {v:.2f}" for i, v in tail.items()))
         else:
-            lines.append("No intraday bars available for this day.")
+            lines.append("No intraday bars yet today.")
+            self.voice_summary(t)  # fills the last-two-closes cache
+            closes = self.prev_cache.get(f"{t}|{self.clock.day:%Y-%m-%d}")
+            if closes:
+                lines.append(f"Last session closed at {closes[0]:.2f}, {closes[0] / closes[1] - 1:+.2%} vs the session before ({closes[1]:.2f}).")
         s = self.book.get(t)
         if s is None or time.time() - self.book.fetched.get(t, 0) > 300:
             s = self.book.refresh(t) or s
@@ -1706,6 +1788,8 @@ def make_handler(engine: Engine):
                 return self._json(engine.snapshot())
             if path == "/api/hft":
                 return self._json(hft_info())
+            if path == "/api/voice/state":
+                return self._json({"speaking": engine.voice.busy(), "thinking": engine.jarvis.busy.locked()})
             if path == "/api/detail":
                 t = (parse_qs(url.query).get("t") or [""])[0].upper()[:10]
                 return self._json(engine.detail(t)) if t else self._json({}, 400)
@@ -1738,6 +1822,13 @@ def make_handler(engine: Engine):
                 return self._json({"on": engine.voice.on})
             if path == "/api/speak":
                 engine.voice.say(str(body.get("text") or "")[:600], urgent=True)
+                return self._json({"ok": True})
+            if path == "/api/voice/cmd":
+                text = str(body.get("text") or "").strip()[:400]
+                focus = (str(body.get("focus") or "").upper()[:10]) or None
+                return self._json(engine.voice_command(text, focus))
+            if path == "/api/voice/hush":
+                engine.voice.stop()
                 return self._json({"ok": True})
             if path == "/api/ask":
                 q = str(body.get("q") or "").strip()[:2000]

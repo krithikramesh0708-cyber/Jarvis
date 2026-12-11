@@ -5,6 +5,8 @@ import pickle
 import warnings
 from pathlib import Path
 
+import threading
+
 import pandas as pd
 import yfinance as yf
 
@@ -50,9 +52,15 @@ def _split(df: pd.DataFrame, tickers: list[str]) -> dict[str, pd.DataFrame]:
     return out
 
 
+# yfinance keeps module-level state during a download; two downloads at once can corrupt it and leave one of them
+# waiting forever. Every Yahoo download in the app goes through this one lock.
+YF_LOCK = threading.RLock()
+
+
 def _download(tickers: list[str], **kwargs) -> dict[str, pd.DataFrame]:
-    df = yf.download(tickers, group_by="ticker", auto_adjust=False, progress=False,
-                     threads=True, **kwargs)
+    with YF_LOCK:
+        df = yf.download(tickers, group_by="ticker", auto_adjust=False, progress=False,
+                         threads=True, timeout=20, **kwargs)
     return _split(df, tickers)
 
 
