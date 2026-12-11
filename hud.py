@@ -86,6 +86,20 @@ except Exception:
     EARN_MOVES = {}
 
 
+def hft_info() -> dict:
+    """The Kalshi paper bot's live state and the HFT research summary (hft/), for the Jarvis page."""
+    out = {}
+    for k, f in (("paper", "paper_state.json"), ("research", "hft_summary.json")):
+        p = ROOT / "hft" / "data" / f
+        try:
+            out[k] = json.loads(p.read_text()) if p.exists() else None
+        except (OSError, ValueError):
+            out[k] = None
+    if out.get("paper"):
+        out["paper"]["age_s"] = round(time.time() - out["paper"].get("t", 0))
+    return out
+
+
 def load_fda_cal() -> list[dict]:
     """Upcoming PDUFA dates and trial readouts with measured odds (research/fda_cal.py, rebuilt nightly)."""
     f = ROOT / "research" / "data" / "cat" / "fda_calendar.json"
@@ -1690,6 +1704,8 @@ def make_handler(engine: Engine):
                 path = "/index.html"
             if path == "/api/state":
                 return self._json(engine.snapshot())
+            if path == "/api/hft":
+                return self._json(hft_info())
             if path == "/api/detail":
                 t = (parse_qs(url.query).get("t") or [""])[0].upper()[:10]
                 return self._json(engine.detail(t)) if t else self._json({}, 400)

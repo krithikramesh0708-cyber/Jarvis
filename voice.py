@@ -133,6 +133,7 @@ class Voice:
         self.q: queue.Queue = queue.Queue()
         self.proc: subprocess.Popen | None = None
         self.epoch = 0   # bumped by stop(); a line from an older epoch is cut off
+        self.speaking = False
         threading.Thread(target=self._run, daemon=True).start()
         t = threading.Timer(1.0, self._warm)   # load the model early, unless started muted
         t.daemon = True
@@ -146,14 +147,19 @@ class Voice:
             return f"Kokoro {KOKORO_VOICE}"
         return self.say_voice
 
-    def say(self, text: str, urgent: bool = False) -> None:
-        if not self.on or not self.voice or not text:
+    def say(self, text: str, urgent: bool = False, force: bool = False) -> None:
+        """force: a spoken reply to a voice command, played even while alerts are muted."""
+        if not (self.on or force) or not self.voice or not text:
             return
-        if self.q.qsize() >= (6 if urgent else 3):
+        if not force and self.q.qsize() >= (6 if urgent else 3):
             return  # don't build a backlog of stale alerts
         line = speakable(text)[:400]
         if line:
-            self.q.put(line)
+            self.q.put((line, force))
+
+    def busy(self) -> bool:
+        """Speaking, or about to: the dashboard stops listening meanwhile so Jarvis doesn't hear itself."""
+        return self.speaking or not self.q.empty()
 
     def set(self, on: bool) -> None:
         self.on = bool(on) and self.voice is not None
@@ -210,24 +216,32 @@ class Voice:
 
     def _run(self) -> None:
         while True:
-            text = self.q.get()
-            if not self.on:
+            item = self.q.get()
+            text, force = item if isinstance(item, tuple) else (item, False)
+            if not (self.on or force):
                 continue
             epoch = self.epoch
-            live = lambda: self.epoch == epoch and self.on
+            live = lambda: self.epoch == epoch and (self.on or force)
+            self.speaking = True
+            try:
+                self._speak_one(text, live)
+            finally:
+                self.speaking = False
+
+    def _speak_one(self, text, live) -> None:
+        worker = self._kokoro()
+        if worker:
+            if worker.speak(text, cancelled=lambda: not live()):
+                return
+            # the worker died mid-line: replace it once, else fall back to `say`
+            print("voice: Kokoro worker stopped, restarting it", flush=True)
+            worker.close()
             worker = self._kokoro()
-            if worker:
+            if worker and live():
                 if worker.speak(text, cancelled=lambda: not live()):
-                    continue
-                # the worker died mid-line: replace it once, else fall back to `say`
-                print("voice: Kokoro worker stopped, restarting it", flush=True)
-                worker.close()
-                worker = self._kokoro()
-                if worker and live():
-                    if worker.speak(text, cancelled=lambda: not live()):
-                        continue
-                    with self.worker_lock:
-                        self.use_kokoro = False
-                    print("voice: Kokoro keeps failing, using the Mac voice instead", flush=True)
-            if live():
-                self._say_mac(text)
+                    return
+                with self.worker_lock:
+                    self.use_kokoro = False
+                print("voice: Kokoro keeps failing, using the Mac voice instead", flush=True)
+        if live():
+            self._say_mac(text)
