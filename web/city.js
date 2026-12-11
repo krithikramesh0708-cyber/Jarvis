@@ -472,6 +472,34 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
   };
   const STRAT_WORLD = { earnings: "earnings", fda: "fda", index30: "index" };
   const KIND_LABEL = { topline: "TRIAL READOUTS", approval: "APPROVALS", crl: "FDA REJECTIONS" };
+  /* news catalysts: which district each kind of announcement stands in (first match in this order wins) */
+  const TYPE_ORDER = ["buyout", "fda_approval", "trial_positive", "trial_negative", "fda_designation", "crypto_treasury", "big_tech", "government",
+    "contract", "partnership", "ai", "offering", "reverse_split", "compliance", "earnings", "buyback", "dividend_special"];
+  const NEWS_GROUP = { buyout: "BUYOUTS", fda_approval: "FDA & TRIALS", trial_positive: "FDA & TRIALS", trial_negative: "FDA & TRIALS", fda_designation: "FDA & TRIALS",
+    crypto_treasury: "AI & CRYPTO", ai: "AI & CRYPTO", big_tech: "CONTRACTS & DEALS", government: "CONTRACTS & DEALS", contract: "CONTRACTS & DEALS",
+    partnership: "CONTRACTS & DEALS", offering: "DILUTION & SPLITS", reverse_split: "DILUTION & SPLITS", compliance: "DILUTION & SPLITS",
+    earnings: "EARNINGS & OTHER", buyback: "EARNINGS & OTHER", dividend_special: "EARNINGS & OTHER" };
+  const TYPE_LABEL = { buyout: "buyout", fda_approval: "FDA approval", trial_positive: "positive trial", trial_negative: "failed trial / CRL",
+    fda_designation: "FDA designation", crypto_treasury: "crypto treasury", big_tech: "big-tech name", government: "government", contract: "contract",
+    partnership: "partnership", ai: "AI", offering: "offering", reverse_split: "reverse split", compliance: "listing compliance", earnings: "earnings",
+    buyback: "buyback", dividend_special: "special dividend" };
+  const pct = (x, d = 0) => (x == null ? "n/a" : `${(100 * x).toFixed(d)}%`);
+  function runnerNote(r, hot) {
+    const kinds = r.types.slice(0, 3).map((k) => TYPE_LABEL[k] || k).join(", ") || "no keyword match";
+    const gap = r.gap == null ? "" : ` · ${r.gap >= 0 ? "+" : ""}${(100 * r.gap).toFixed(0)}% vs yesterday's close`;
+    const opt = r.options ? "has options" : r.options === false ? "no listed options" : "options unknown";
+    const tier = hot != null && (r.p || 0) >= hot ? " · top tier" : "";
+    return `${pct(r.p)} chance of a 50%+ run from the open${tier} · ${kinds}${gap} · $${(r.c0 || 0).toFixed(2)} · ${opt} · ${r.title.slice(0, 110)}`;
+  }
+  function fdaNote(e, days) {
+    const what = e.kind === "pdufa" ? `FDA decision (PDUFA) ${e.when}` : `trial readout due ${e.prec === "date" ? e.when : "by " + e.when + " (" + e.prec + ")"}`;
+    const odds = e.kind === "pdufa" ? "approved" : "positive";
+    const cap = e.cap ? (e.cap >= 1e9 ? `$${(e.cap / 1e9).toFixed(1)}B` : `$${Math.round(e.cap / 1e6)}M`) : "cap n/a";
+    const up = e.up_med == null ? "" : ` · good outcome: median ${e.up_med >= 0 ? "+" : ""}${(100 * e.up_med).toFixed(0)}% close, hit 2x ${pct(e.p_double)} / 3x ${pct(e.p_triple)} of the time`;
+    const dn = e.down_med == null ? "" : ` · bad: median ${(100 * e.down_med).toFixed(0)}%`;
+    const opt = e.options ? "has options" : e.options === false ? "no listed options" : "options unknown";
+    return `${what} (in ${days} day${days === 1 ? "" : "s"}) · ${pct(e.p)} ${odds} for ${e.bucket} companies${up}${dn} · ${cap} · ${opt}`;
+  }
   const rgbStr = (v) => v.map((x) => Math.round(Math.min(1, x) * 255)).join(",");
 
   /* What each city shows. Same shape for every city: district names and their stocks, the candidates
@@ -511,16 +539,30 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
       cal.forEach((e, i) => {
         const g = e.group === "today" ? "REPORTED TODAY" : e.group === "recent" ? "LAST WEEK" : "COMING UP";
         put(g, e.ticker);
-        if (e.group !== "upcoming" && !cand.has(e.ticker)) cand.set(e.ticker, { ticker: e.ticker, rank: 50 + i, dir: 1, certainty: null, v: e.group === "today" ? 0.5 : Math.max(0.12, 0.4 - Math.abs(e.days) * 0.04), note: e.group === "today" ? "reported since the last close; no gap setup" : `reported ${e.date}` });
+        const mv = st.earn_moves?.[e.ticker], usual = mv ? ` · usually moves ±${(100 * mv).toFixed(1)}% on earnings (last 8)` : "";
+        if (cand.has(e.ticker)) return;
+        if (e.group === "upcoming") cand.set(e.ticker, { ticker: e.ticker, rank: 70 + i, dir: 1, certainty: null, v: mv ? Math.min(0.55, 0.08 + mv * 4) : 0.12,
+          note: `reports ${e.date}${usual} · buying calls or puts into earnings lost money in testing; the tested setup is the day-1 gap breakout` });
+        else cand.set(e.ticker, { ticker: e.ticker, rank: 50 + i, dir: 1, certainty: null, v: e.group === "today" ? 0.5 : Math.max(0.12, 0.4 - Math.abs(e.days) * 0.04),
+          note: (e.group === "today" ? "reported since the last close; no gap setup" : `reported ${e.date} · day-2 and multi-day drift showed no edge in the last 12 months`) + usual });
       });
-      info = `${setups.length} setup${setups.length === 1 ? "" : "s"} · ${cal.length} reporting this fortnight`;
+      info = `${setups.length} setup${setups.length === 1 ? "" : "s"} · ${cal.length} reporting this fortnight · upcoming height = usual earnings move`;
     } else if (w === "fda") {
       const setups = strats.filter((p) => p.strategy === "fda");
-      for (const p of setups) setup(p, 0.8, "FDA/trial day-1 setup", KIND_LABEL[p.info?.kind] || "TRIAL READOUTS");
+      for (const p of setups) setup(p, 0.9, "FDA/trial day-1 breakout setup (tested)", "TODAY'S RESULTS");
       const skipped = st.fskip || [];
-      skipped.forEach((k, i) => { const g = KIND_LABEL[k.kind] || "TRIAL READOUTS"; put(g, k.ticker); if (!cand.has(k.ticker)) cand.set(k.ticker, { ticker: k.ticker, rank: 50 + i, dir: 1, certainty: null, v: 0.3, note: `filing skipped: ${k.why}` }); });
-      for (const t of uni?.HEALTH || []) put("BIG PHARMA", t);
-      info = `${setups.length} setup${setups.length === 1 ? "" : "s"} · ${setups.length + skipped.length} biotech filings`;
+      skipped.forEach((k, i) => { put("TODAY'S RESULTS", k.ticker); if (!cand.has(k.ticker)) cand.set(k.ticker, { ticker: k.ticker, rank: 80 + i, dir: 1, certainty: null, v: 0.2, note: `result filed today; no setup (${k.why})` }); });
+      const today = Date.parse((st.day || new Date().toISOString().slice(0, 10)) + "T00:00:00");
+      const cal = (st.fda_cal || []).slice().sort((a, b) => (b.p || 0) - (a.p || 0));
+      cal.forEach((e, i) => {
+        if (cand.has(e.ticker)) return;
+        const days = Math.round((Date.parse(e.when + "T00:00:00") - today) / 864e5);
+        const g = days <= 7 ? "THIS WEEK" : days <= 31 ? "NEXT 30 DAYS" : days <= 92 ? "1 TO 3 MONTHS" : "LATER";
+        put(g, e.ticker);
+        cand.set(e.ticker, { ticker: e.ticker, rank: i + 1, dir: 1, certainty: null, v: 0.06 + 0.9 * (e.p || 0), note: fdaNote(e, days), fda: e });
+      });
+      for (const t of uni?.HEALTH || []) if (!cand.has(t)) put("BIG PHARMA", t);
+      info = `${cal.length} upcoming FDA decisions and readouts · height = measured odds of a good outcome`;
     } else if (w === "index") {
       const setups = strats.filter((p) => p.strategy === "index30");
       for (const p of setups) setup(p, 0.85, "30-minute range setup");
@@ -528,6 +570,22 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
       for (const t of plaza) if (!cand.has(t)) { const r = (st.radar || []).find((c) => c.ticker === t); cand.set(t, { ticker: t, rank: 40, dir: r?.dir || 1, certainty: r?.certainty ?? null, v: 0.45, note: r ? "scanner candidate" : "index ETF" }); }
       if (uni) for (const [s, l] of Object.entries(uni)) if (s !== "INDEX") for (const t of l) put(s, t);
       info = `${setups.length} setup${setups.length === 1 ? "" : "s"} · ${plaza.join(", ")}`;
+    } else if (w === "news" && (st.runners || []).length) {
+      const rs = st.runners, hot = st.runner_info?.hot;
+      const mx = Math.max(0.05, ...rs.map((r) => r.p || 0));
+      rs.forEach((r, i) => {
+        const t0 = TYPE_ORDER.find((k) => r.types.includes(k));
+        const g = NEWS_GROUP[t0] || "OTHER FILINGS";
+        put(g, r.ticker);
+        cand.set(r.ticker, { ticker: r.ticker, rank: i + 1, dir: 1, certainty: null, v: 0.1 + 0.85 * Math.min(1, (r.p || 0) / mx), note: runnerNote(r, hot), runner: r });
+      });
+      const uniSet = new Set(secOf.keys());
+      for (const it of st.feed || []) for (const t of it.tickers || []) if (uniSet.has(t) && !cand.has(t)) {
+        put("BIG NAMES", t);
+        cand.set(t, { ticker: t, rank: 500 + cand.size, dir: 1, certainty: null, v: 0.07, note: "in today's headlines · big companies almost never run 50% on news" });
+      }
+      const nh = hot == null ? 0 : rs.filter((r) => (r.p || 0) >= hot).length;
+      info = `${rs.length} catalysts since yesterday's close${hot == null ? "" : ` · ${nh} in the top tier`}`;
     } else if (w === "news") {
       const count = new Map();
       for (const it of st.feed || []) for (const t of it.tickers || []) if (secOf.has(t)) count.set(t, (count.get(t) || 0) + 1);
@@ -873,9 +931,10 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
     const w = st.tt ? "scan" : G.world;
     let k = w + "|" + (st.radar || []).map((c) => c.ticker + c.rank).join() + "|" + (st.picks || []).map((p) => p.ticker + (p.strategy || "")).join() + "|" + uni + "|" + (st.sectors || []).join() + "|" + !!st.tt;
     if (w === "earnings") k += "|" + (st.earn_cal || []).map((e) => e.ticker + e.group).join() + (st.strats || []).filter((p) => p.strategy === "earnings").map((p) => p.ticker).join();
-    if (w === "fda") k += "|" + (st.strats || []).filter((p) => p.strategy === "fda").map((p) => p.ticker).join() + (st.fskip || []).map((x) => x.ticker).join();
+    if (w === "fda") k += "|" + (st.strats || []).filter((p) => p.strategy === "fda").map((p) => p.ticker).join() + (st.fskip || []).map((x) => x.ticker).join() + "|" + (st.fda_cal || []).map((e) => e.ticker + e.when).join();
     if (w === "index") k += "|" + (st.strats || []).filter((p) => p.strategy === "index30").map((p) => p.ticker).join();
-    if (w === "news") { const c = new Map(); for (const it of st.feed || []) for (const t of it.tickers || []) c.set(t, (c.get(t) || 0) + 1); k += "|" + [...c.entries()].map(([t, n]) => t + Math.round(Math.log2(n + 1))).sort().join(); }
+    if (w === "news" && (st.runners || []).length) k += "|" + st.runners.map((r) => r.ticker + Math.round(20 * (r.p || 0))).join();
+    else if (w === "news") { const c = new Map(); for (const it of st.feed || []) for (const t of it.tickers || []) c.set(t, (c.get(t) || 0) + 1); k += "|" + [...c.entries()].map(([t, n]) => t + Math.round(Math.log2(n + 1))).sort().join(); }
     return k;
   }
   /* which city a ticker stands in: its strategy's city first, then the scanner's, then any */
@@ -1360,7 +1419,7 @@ void main(){vec3 c=texture(uScene,vUv).rgb;c+=texture(uB1,vUv).rgb*.75*uBloom+te
       if (!b || !b.ok) continue;
       const hot = a.hot || a.hover;
       const x0 = a.x, y0 = a.y, x1 = b.wx, y1 = b.wy;
-      const k = Math.max(36, Math.abs(x1 - x0) * 0.5);
+      const k = Math.max(36, Math.abs(x1 - x0) * 0.5) * (x1 >= x0 ? 1 : -1);  // a list on the right wires leftward
       const c1x = x0 + k, c1y = y0, c2x = x1 - k * 0.45, c2y = y1;
       c.beginPath(); c.moveTo(x0, y0); c.bezierCurveTo(c1x, c1y, c2x, c2y, x1, y1);
       if (hot) {

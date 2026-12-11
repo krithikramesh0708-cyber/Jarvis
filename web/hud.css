@@ -1194,3 +1194,35 @@ body.scrubbing, body.scrubbing * { cursor: ew-resize !important; user-select: no
 .cat-row .cat-p.hot { color: var(--amber); }
 .cat-row .cat-d { color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (hover: hover) and (pointer: fine) { .cat-row:hover .tk { color: var(--cy, #5ee7ff); } }
+
+/* ------------------------------------------------------------ voice commands: mic button and caption */
+.mic-btn { position: relative; }
+.mic-btn .mic-ring { position: absolute; inset: -3px; border-radius: inherit; border: 1.5px solid var(--acc-hot); opacity: 0; pointer-events: none; }
+.mic-btn[data-state="listening"] .mic-ring { opacity: 0.35; }
+.mic-btn[data-state="hearing"] { color: #fff; }
+.mic-btn[data-state="hearing"] .mic-ring { opacity: 0.9; animation: mic-pulse 900ms var(--ease-out) infinite; }
+.mic-btn[data-state="thinking"] .mic-ring { opacity: 0.8; border-color: transparent; border-top-color: var(--acc-hot); animation: spin 900ms linear infinite; }
+.mic-btn[data-state="speaking"] .mic-ring { opacity: 0.7; animation: mic-pulse 1400ms ease-in-out infinite; }
+@keyframes mic-pulse { 0% { transform: scale(1); opacity: 0.9; } 100% { transform: scale(1.35); opacity: 0; } }
+
+.vcap {
+  position: fixed; left: 50%; bottom: 92px; z-index: 60; width: min(620px, calc(100vw - 32px));
+  transform: translate(-50%, 10px); opacity: 0; pointer-events: none;
+  padding: 14px 18px 15px; border-radius: 16px;
+  background: rgba(6, 16, 24, 0.82); border: 1px solid rgba(143, 240, 255, 0.28);
+  box-shadow: 0 24px 60px -18px rgba(0, 0, 0, 0.85), 0 0 34px -10px rgba(94, 231, 255, 0.45);
+  backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  transition: opacity 200ms var(--ease-out), transform 260ms var(--ease-out);
+}
+.vcap.show { opacity: 1; transform: translate(-50%, 0); }
+.vc-you { font-size: 12px; color: var(--text-3); min-height: 0; }
+.vc-you:empty { display: none; }
+.vc-you::before { content: "You  "; font-family: var(--display); font-size: 8.5px; letter-spacing: 0.18em; color: var(--text-3); opacity: 0.8; }
+.vc-jarvis { margin-top: 6px; font-size: 15.5px; line-height: 1.45; color: var(--text); text-wrap: pretty; }
+.vc-jarvis:empty { display: none; }
+.vcap[data-mode="thinking"] .vc-jarvis { color: var(--text-2); }
+.vcap[data-mode="hearing"] .vc-you { color: var(--acc-hot); font-size: 15px; }
+@media (prefers-reduced-motion: reduce) {
+  .vcap { transition: opacity 200ms ease; transform: translate(-50%, 0); }
+  .mic-btn .mic-ring { animation: none !important; }
+}

@@ -10,10 +10,11 @@
 <link rel="preload" href="/fonts/michroma-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/hud.css">
 </head>
-<body class="boot" data-page="command">
+<body class="boot" data-page="command" data-world="scan">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-speaker" viewBox="0 0 20 20"><path d="M3 8v4h3l4 3.5v-11L6 8H3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13 7.2a4 4 0 0 1 0 5.6M15.2 5a7 7 0 0 1 0 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
   <symbol id="i-mute" viewBox="0 0 20 20"><path d="M3 8v4h3l4 3.5v-11L6 8H3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13.5 8l4 4m0-4l-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 20 20"><rect x="7.2" y="2.8" width="5.6" height="9.4" rx="2.8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4.6 9.6a5.4 5.4 0 0 0 10.8 0M10 15v2.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
   <symbol id="i-send" viewBox="0 0 20 20"><path d="M10 16V4.5M4.5 10L10 4.5 15.5 10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-copy" viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M13 4.5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h.5" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
   <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
@@ -61,6 +62,9 @@
   <button class="icon-btn" id="settings-btn" type="button" aria-label="Settings" title="Settings">
     <svg><use href="#i-gear"/></svg>
   </button>
+  <button class="icon-btn mic-btn" id="mic-btn" type="button" aria-pressed="false" aria-label="Voice commands" title="Voice commands (M)">
+    <svg><use href="#i-mic"/></svg><i class="mic-ring"></i>
+  </button>
   <button class="icon-btn" id="voice-btn" aria-pressed="true" aria-label="Voice alerts" title="Voice alerts (V)">
     <svg><use href="#i-speaker"/></svg>
   </button>
@@ -72,7 +76,7 @@
 
     <!-- DECK: setups wired into the city, the session ribbon under it, the focused setup and the wire on the right -->
     <section class="scene" data-scene="command" aria-label="Deck">
-      <div class="slab picks" data-d="1" data-base="rotateY(9deg)" style="transform-origin:100% 50%">
+      <div class="slab picks" data-w="scan" data-d="1" data-base="rotateY(9deg)" style="transform-origin:100% 50%">
         <div class="panel-head"><h2>Setups</h2><span class="head-note" id="picks-note"></span></div>
         <div class="score" id="counts" aria-label="Setups by status"></div>
         <div class="picks-list" id="picks-list" role="list"></div>
@@ -84,7 +88,7 @@
         <div class="hud-center" id="radar-msg"></div>
         <div class="hud-bc legend-note">Drag to orbit · right-drag or WASD to move · scroll to zoom · click a tower to go inside</div>
       </div>
-      <div class="ribbon" id="ribbon" data-d="0.82" data-base="rotateX(7deg)" style="transform-origin:50% 100%">
+      <div class="ribbon" id="ribbon" data-w="scan" data-d="0.82" data-base="rotateX(7deg)" style="transform-origin:50% 100%">
         <div class="ribbon-head">
           <h3>Session</h3>
           <span class="ribbon-phase" id="ribbon-phase"></span>
@@ -98,12 +102,59 @@
         <kbd class="ask-key" aria-hidden="true">/</kbd>
         <button class="send" type="submit" aria-label="Ask"><svg><use href="#i-send"/></svg></button>
       </form>
-      <div class="slab deck-focus" data-d="1.12" data-base="rotateY(-9deg)" style="transform-origin:0% 50%">
+      <div class="slab deck-focus" data-w="scan" data-d="1.12" data-base="rotateY(-9deg)" style="transform-origin:0% 50%">
         <div class="deck-focus-in" id="deck-focus"></div>
       </div>
-      <div class="slab deck-wire" data-d="1.22" data-base="rotateY(-9deg)" style="transform-origin:0% 50%">
+      <div class="slab deck-wire" data-w="scan" data-d="1.22" data-base="rotateY(-9deg)" style="transform-origin:0% 50%">
         <div class="panel-head"><h2>Wire</h2><span class="head-note">latest</span><button class="text-btn" data-go="wire">Open<svg><use href="#i-arrow"/></svg></button></div>
         <ol class="mini-feed" id="deck-wire"></ol>
+      </div>
+
+      <!-- EARNINGS city: the morning-after gap, traded with options -->
+      <div class="slab cslab c-earn-list" data-w="earnings" data-d="1" data-base="rotateY(9deg)" style="transform-origin:100% 50%">
+        <div class="panel-head"><span class="cmark" aria-hidden="true"></span><h2>Earnings</h2><span class="ctrade">Options</span><span class="head-note" id="ce-note"></span></div>
+        <div class="clist" id="ce-list" role="list"></div>
+      </div>
+      <div class="slab cslab c-earn-cal" data-w="earnings" data-d="0.82" data-base="rotateX(7deg)" style="transform-origin:50% 100%">
+        <div class="panel-head"><h2>Next two weeks</h2><span class="head-note">am before the open · pm after the close · ± usual move</span></div>
+        <div class="ec-grid" id="ce-cal"></div>
+      </div>
+      <div class="slab cslab c-earn-focus" data-w="earnings" data-d="1.12" data-base="rotateY(-9deg)" style="transform-origin:0% 50%">
+        <div class="focus-scroll" id="ce-focus"></div>
+      </div>
+
+      <!-- INDEX city: SPY and IWM 30-minute ranges, traded with options -->
+      <div class="c-idx-cards" id="ci-cards" data-w="index" data-d="1" data-base="rotateY(9deg)" style="transform-origin:100% 50%" role="list" aria-label="SPY and IWM 30-minute ranges"></div>
+      <div class="slab cslab c-idx-right" data-w="index" data-d="1.12" data-base="rotateY(-9deg)" style="transform-origin:0% 50%">
+        <div class="panel-head"><span class="cmark" aria-hidden="true"></span><h2>Index</h2><span class="ctrade">Options</span></div>
+        <div class="focus-scroll" id="ci-right"></div>
+      </div>
+
+      <!-- FDA city: upcoming decisions and readouts, ranked by upside, traded as stock -->
+      <div class="slab cslab c-fda-list" data-w="fda" data-d="1" data-base="rotateY(9deg)" style="transform-origin:100% 50%">
+        <div class="panel-head"><span class="cmark" aria-hidden="true"></span><h2>Catalysts</h2><span class="ctrade">Shares</span>
+          <div class="seg" id="cf-sort" role="group" aria-label="Sort catalysts"><button type="button" data-fsort="upside" aria-pressed="true">Upside</button><button type="button" data-fsort="soon" aria-pressed="false">Date</button></div></div>
+        <div class="clist" id="cf-list" role="list"></div>
+      </div>
+      <div class="slab cslab c-fda-focus" data-w="fda" data-d="1.12" data-base="rotateY(-9deg)" style="transform-origin:0% 50%">
+        <div class="focus-scroll" id="cf-focus"></div>
+      </div>
+      <div class="slab cslab c-fda-runway" data-w="fda" data-d="0.82" data-base="rotateX(7deg)" style="transform-origin:50% 100%">
+        <div class="panel-head"><h2>Runway</h2><span class="head-note">next 16 weeks · dot size = chance it doubles · bands = guided to a quarter</span></div>
+        <div class="rw" id="cf-runway"></div>
+      </div>
+
+      <!-- NEWS city: filings and wires that could run 50%+, traded as stock -->
+      <div class="slab cslab c-news-focus" data-w="news" data-d="1" data-base="rotateY(9deg)" style="transform-origin:100% 50%">
+        <div class="focus-scroll" id="cn-focus"></div>
+      </div>
+      <div class="slab cslab c-news-types" data-w="news" data-d="0.82" data-base="rotateX(7deg)" style="transform-origin:50% 100%">
+        <div class="panel-head"><h2>Today's news by kind</h2><span class="head-note">how often each kind ran 50%+ from the open</span></div>
+        <div class="nt-row" id="cn-types"></div>
+      </div>
+      <div class="slab cslab c-news-list" data-w="news" data-d="1.12" data-base="rotateY(-9deg)" style="transform-origin:0% 50%">
+        <div class="panel-head"><span class="cmark" aria-hidden="true"></span><h2>Runners</h2><span class="ctrade">Shares</span><span class="head-note" id="cn-note"></span></div>
+        <div class="clist right" id="cn-list" role="list"></div>
       </div>
     </section>
 
@@ -264,6 +315,8 @@
 
 <script src="/city.js"></script>
 <script src="/ext.js"></script>
+<script src="/cities.js"></script>
 <script src="/hud.js"></script>
+<script src="/listen.js"></script>
 </body>
 </html>

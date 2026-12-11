@@ -1500,6 +1500,7 @@ function ask(q) {
 
 let mdQueued = false;
 function onJarvis(m) {
+  if (typeof VOICE !== "undefined" && VOICE.ids.has(m.id)) { VOICE.onJarvis(m); return; }
   const ex = document.getElementById("ex-" + m.id);
   if (!ex) return;
   const a = ex.querySelector(".a"), st = ex.querySelector(".a-status");

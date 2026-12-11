@@ -52,7 +52,7 @@ NY = "America/New_York"
 ROOT = Path(__file__).parent
 WEB = ROOT / "web"
 PORT = int(os.environ.get("PORT", 8777))
-YF_LOCK = threading.Lock()      # yfinance downloads aren't thread-safe
+YF_LOCK = data.YF_LOCK          # one lock for every Yahoo download in the app (yfinance isn't thread-safe)
 STRIP = [("SPY", "SPY"), ("QQQ", "QQQ"), ("IWM", "IWM"), ("^VIX", "VIX"), ("^TNX", "10Y"),
          ("CL=F", "OIL"), ("GC=F", "GOLD"), ("BTC-USD", "BTC")]
 WORD_STOP = {"I", "A", "AN", "THE", "IS", "IT", "ON", "AT", "TO", "OR", "BE", "DO", "GO", "SO",
@@ -313,6 +313,7 @@ class Engine:
         self.scan_state = {"status": "waiting", "message": "", "header": None, "passed": 0,
                            "seen": 0, "at": None, "source": None}
         self.pending_scan = None          # replay: results held until 9:36 sim time
+        self.scan_t0 = None               # when the current scan attempt was due (for the stuck-scan watchdog)
         self.history: dict | None = None  # every past day's top setups and lessons (History page)
         self.history_json: bytes | None = None
         self.bars: dict[str, pd.DataFrame] = {}
@@ -756,6 +757,38 @@ class Engine:
             pass
         return day - pd.offsets.BDay(1)
 
+    def enrich_earn(self, res: dict, day: pd.Timestamp):
+        """For the earnings city: how each report's stock reacted (the gap and the first day's close, from
+        the close before the report) and, for upcoming ones, the option chain's ATM IV. Daily bars only."""
+        daily = res.get("daily") or {}
+        for r in self.earn_cal:
+            t = r["ticker"]
+            r["name"] = self.wire.names.get(t, "")
+            book = self.book.get(t) or {}
+            if book.get("atm_iv") is not None and book.get("dte", 0) >= 1:  # a same-day expiry's IV is noise
+                r["iv"] = round(float(book["atm_iv"]), 4)
+            d = daily.get(t)
+            if d is None or d.empty or not r.get("date"):
+                continue
+            try:
+                rep = pd.Timestamp(r["date"]).normalize()
+                d = d[d.index <= day.normalize()]
+                r["px"] = round(float(d["Close"].iloc[-1]), 4)
+                after = d[d.index > rep] if r.get("late") else d[d.index >= rep]
+                if after.empty:
+                    continue
+                rd = after.index[0]
+                before = d[d.index < rd]
+                if before.empty:
+                    continue
+                c0 = float(before["Close"].iloc[-1])
+                r["react_day"] = f"{rd:%Y-%m-%d}"
+                r["gap"] = round(float(after["Open"].iloc[0]) / c0 - 1, 4)
+                r["react"] = round(float(after["Close"].iloc[0]) / c0 - 1, 4)
+                r["since"] = round(float(d["Close"].iloc[-1]) / c0 - 1, 4)
+            except Exception:
+                continue
+
     def build_strats(self, res: dict):
         """Earnings gaps from the scan's candidates, the SPY/IWM 30-minute legs, and FDA/trial day-1
         setups from this morning's SEC filings. Runs after the picks are out."""
@@ -768,6 +801,7 @@ class Engine:
                 names = SG.earnings_names(day, prev)
                 try:
                     self.earn_cal = SG.earnings_window(day, prev, set(C.SECTOR_OF))
+                    self.enrich_earn(res, day)
                 except Exception as e:  # the city is decoration; never let it stop the setups
                     print(f"earnings window: {e}", flush=True)
                 if not self.replay:
@@ -952,6 +986,9 @@ class Engine:
                 self.scan_state.update(status="ready", message="Scan ready; releases at 9:36.")
             self.pending_scan = res
         else:
+            with self.lock:
+                if self.scan_state.get("status") not in ("running",) and self.picks:
+                    return  # another attempt already published today's scan
             self.publish_scan(res)
 
     def scan_loop(self):
@@ -963,12 +1000,23 @@ class Engine:
                     self.publish_scan(res)
                 self.stop.wait(0.25)
             return
-        scanned = None
+        scanned, worker, retries = None, None, 0
         while not self.stop.is_set():
             now = self.clock.now()
-            if now.dayofweek < 5 and scanned != now.date() and now.time() >= dtime(6, 0):
-                scanned = now.date()
-                self.run_scan()
+            stuck = (worker is not None and worker.is_alive() and self.scan_state["status"] == "running"
+                     and now.time() >= dtime(9, 46) and retries < 3
+                     and (now - self.scan_t0).total_seconds() > 600)
+            if stuck:  # still "running" 10 minutes after the 9:36 scan should have finished: start it again
+                retries += 1
+                print(f"scan: still running at {now:%H:%M} ET, starting it again (retry {retries})", flush=True)
+                self.scan_t0 = now
+                worker = threading.Thread(target=self.run_scan, daemon=True)
+                worker.start()
+            elif now.dayofweek < 5 and scanned != now.date() and now.time() >= dtime(6, 0):
+                scanned, retries = now.date(), 0
+                self.scan_t0 = max(now, now.normalize() + pd.Timedelta(hours=9, minutes=36))
+                worker = threading.Thread(target=self.run_scan, daemon=True)
+                worker.start()
             elif now.dayofweek >= 5 and self.scan_state["status"] == "waiting":
                 with self.lock:
                     self.scan_state.update(message="Weekend: no scan. Try replay mode "
