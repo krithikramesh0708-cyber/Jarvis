@@ -116,6 +116,28 @@ const EXT = (() => {
       <div class="c-note">Hit rate and average R per trade at 1:1, from research/VARIANTS.md. Alert fills = bought at the close of the minute that crossed the level. Left out because they didn't hold up: news setups, FDA day 2, buying options before FDA news, QQQ and SPY 5-minute ranges.</div></div>`;
   }
 
+  /* catalysts: news runners, the FDA calendar and what the earnings research found */
+  const CAT_TYPE = { buyout: "buyout", fda_approval: "FDA approval", trial_positive: "positive trial", trial_negative: "failed trial", fda_designation: "FDA designation",
+    crypto_treasury: "crypto treasury", big_tech: "big-tech name", government: "government", contract: "contract", partnership: "partnership", ai: "AI",
+    offering: "offering", reverse_split: "reverse split", compliance: "listing", earnings: "earnings", buyback: "buyback", dividend_special: "special dividend" };
+  const pc = (x) => (x == null ? "—" : `${Math.round(100 * x)}%`);
+  function catalystsHtml() {
+    const ri = S.runner_info || {}, rs = (S.runners || []).slice(0, 6), cal = (S.fda_cal || []).slice(0, 6);
+    const ht = ri.hot_test || {};
+    const runners = rs.length ? rs.map((r) => `<div class="cat-row" data-t="${esc(r.ticker)}"><span class="tk">${esc(r.ticker)}</span><span class="cat-p ${ri.hot != null && (r.p || 0) >= ri.hot ? "hot" : ""}">${pc(r.p)}</span>
+        <span class="cat-d">${esc(r.types.slice(0, 2).map((k) => CAT_TYPE[k] || k).join(", ") || "filing")}${r.gap == null ? "" : ` · ${r.gap >= 0 ? "+" : ""}${Math.round(100 * r.gap)}%`} · ${r.options ? "options" : r.options === false ? "no options" : "options ?"}</span></div>`).join("")
+      : `<div class="head-note">${S.mode === "replay" ? "Live only: runs when JARVIS is started without a replay." : "No catalyst filings since yesterday's close yet."}</div>`;
+    const fda = cal.length ? cal.map((e) => `<div class="cat-row" data-t="${esc(e.ticker)}"><span class="tk">${esc(e.ticker)}</span><span class="cat-p">${pc(e.p)}</span>
+        <span class="cat-d">${e.kind === "pdufa" ? "FDA decision" : "readout"} ${esc(e.prec === "date" ? e.when.slice(5) : e.prec + " " + e.when.slice(0, 4))} · ${esc(e.bucket || "")}${e.p_double != null ? ` · doubled ${pc(e.p_double)}` : ""}</span></div>`).join("")
+      : `<div class="head-note">The FDA calendar is built nightly from SEC filings.</div>`;
+    return `<div class="fsec"><div class="fsec-head"><h3>News runners</h3><span class="head-note">chance of 50%+ from the open</span></div>${runners}
+        ${ri.ready ? `<div class="c-note">Top tier (score ${pc(ri.hot)}+) in the last months of testing: ${pc(ht.hit)} ran 50%+ from the open, ${pc(ht.up20)} reached +20%, median open-to-close ${ht.oc_med == null ? "—" : (ht.oc_med >= 0 ? "+" : "") + Math.round(100 * ht.oc_med) + "%"}. About 1 in 20 has listed options, and no share-trading rule held up, so treat this as a watchlist, not a setup.</div>` : ""}</div>
+      <div class="fsec"><div class="fsec-head"><h3>FDA calendar</h3><span class="head-note">odds of a good outcome</span></div>${fda}
+        <div class="c-note">Odds are the measured approval or positive-readout rate for that kind of event and company size, from 2024-2026 SEC filings, not a read on the drug. Options before FDA news overprice the move.</div></div>
+      <div class="fsec"><div class="fsec-head"><h3>Earnings</h3><span class="head-note">no edge beyond day 1</span></div>
+        <div class="c-note">Tested on 4,540 reactions since 2020: day-2 continuation, multi-day drift and options that looked cheap vs the stock's usual move all failed in the last 12 months. Buying calls or puts into the report lost 18–23% on a typical trade. The tested setup is the day-1 earnings-gap breakout above.</div></div>`;
+  }
+
   function playbookHtml(p) {
     const L = p?.playbook || [];
     return `<div class="fsec"><div class="fsec-head"><h3>Playbook</h3><span class="head-note">ORB is the main strategy</span></div>
@@ -130,7 +152,39 @@ const EXT = (() => {
     let h = `<div class="fsec"><div class="fsec-head"><h3>Good ORB day?</h3></div>${regimeHtml()}</div>`;
     if (rc) h += recapHtml(rc);
     h += strategiesHtml();
+    h += catalystsHtml();
+    h += hftHtml();
     el.innerHTML = h;
+    if (!HFT) pollHft();
+  }
+
+  /* Kalshi paper bot (hft/): fetched on its own, every 15 seconds while the Jarvis page is open */
+  let HFT = null;
+  async function pollHft() {
+    try { HFT = await (await fetch("/api/hft")).json(); } catch { HFT = null; }
+    const el = document.getElementById("hft-card");
+    if (el) el.outerHTML = hftHtml();
+  }
+  setInterval(() => { if (document.body.dataset.page === "jarvis") pollHft(); }, 15000);
+  function hftHtml() {
+    const p = HFT && HFT.paper, r = HFT && HFT.research;
+    const usd = (x) => (x == null ? "—" : (x < 0 ? "-" : "+") + "$" + Math.abs(x).toFixed(2));
+    const short = (k) => k.replace("KX", "").replace("15M", "");
+    let body = "";
+    if (p) {
+      const rz = p.realized || {}, live = p.live || {};
+      const by = Object.entries(rz.by || {}).map(([k, v]) => {
+        const [strat, ser] = k.split(" ");
+        return `<div class="cat-row"><span class="tk">${esc(short(ser || k))}</span><span class="cat-p ${v.pnl >= 0 ? "hot" : ""}">${usd(v.pnl)}</span><span class="cat-d">${esc(strat)} · ${v.n} markets settled · ${v.wins || 0} green</span></div>`;
+      }).join("");
+      const lv = Object.entries(live).map(([k, v]) => `<div class="cat-row"><span class="tk">${esc(short(k))}</span><span class="cat-p">${Math.round(100 * v.fair)}¢</span><span class="cat-d">fair value vs Kalshi ${Math.round(100 * v.bid)}/${Math.round(100 * v.ask)}¢ · ${v.left}s left</span></div>`).join("");
+      body = lv + (by || `<div class="head-note">No settled paper trades yet.</div>`) +
+        `<div class="c-note">Paper money only, on Kalshi's 15-minute BTC and ETH up/down markets. Total ${usd(rz.pnl)} over ${rz.n_settled || 0} settled positions${p.halted ? " · halted at the daily loss limit" : ""}${p.age_s > 120 ? " · bot stopped " + Math.round(p.age_s / 60) + " min ago" : ""}.</div>`;
+    } else {
+      body = `<div class="head-note">The paper bot isn't running. Start it with python hft/bot/run.py</div>`;
+    }
+    const verdict = r && r.verdict ? `<div class="c-note">${esc(r.verdict)}</div>` : "";
+    return `<div class="fsec" id="hft-card"><div class="fsec-head"><h3>Kalshi bot</h3><span class="head-note">paper trading</span></div>${body}${verdict}</div>`;
   }
   function recapHtml(rc, compact = false) {
     const rows = rc.picks.map((x) => `<div class="rc-row"><span class="tk">${esc(x.ticker)}</span><span class="sd ${x.side === "CALLS" ? "up" : "down"}">${x.side === "CALLS" ? "Calls" : "Puts"}</span><span class="chip ${x.status}">${STATUS[x.status] || x.status}${x.runner && x.runner !== "running" ? " · " + ({ target2: "2R", breakeven: "BE", flat: "flat" }[x.runner] || "") : ""}</span><span class="rr ${x.r > 0 ? "pos" : x.r < 0 ? "neg" : ""}">${x.r == null ? "—" : rr(x.r)}</span></div>`).join("");
@@ -443,6 +497,7 @@ const EXT = (() => {
   /* ---------------------------------------------------------------- init (called from hud.js init) */
   function init() {
     scrubber();
+    $("#jarvis-day")?.addEventListener("click", (ev) => { const r = ev.target.closest(".cat-row[data-t]"); if (r) dive(r.dataset.t); });
     $("#settings-btn")?.addEventListener("click", openSettings);
     $("#settings").addEventListener("click", (ev) => {
       if (ev.target === ev.currentTarget || ev.target.closest("[data-set-close]")) closeSettings();

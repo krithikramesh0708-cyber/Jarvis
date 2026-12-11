@@ -41,6 +41,7 @@ import history_days as HD
 import extras as X
 import notify
 import playbook as PB
+import runners as RN
 import settings as ST
 import scan as S
 import strategies as SG
@@ -77,6 +78,23 @@ def clean(o):
     if isinstance(o, np.bool_):
         return bool(o)
     return o
+
+
+try:  # each stock's average absolute earnings-day move over its last 8 reports (research/pead.py)
+    EARN_MOVES = json.loads((ROOT / "cache" / "earn_moves.json").read_text())
+except Exception:
+    EARN_MOVES = {}
+
+
+def load_fda_cal() -> list[dict]:
+    """Upcoming PDUFA dates and trial readouts with measured odds (research/fda_cal.py, rebuilt nightly)."""
+    f = ROOT / "research" / "data" / "cat" / "fda_calendar.json"
+    try:
+        j = json.loads(f.read_text())
+        today = pd.Timestamp.now(tz=NY).strftime("%Y-%m-%d")
+        return [e for e in j.get("events", []) if e["when"] >= today]
+    except Exception:
+        return []
 
 
 def dumps(o) -> str:
@@ -264,6 +282,11 @@ class Engine:
         self.voice = voice.Voice()
         self.wire = news.Wire(C.UNIVERSE, on_item=self.on_news)
         self.book = O.OptionsBook(on_update=self.on_options)
+        # news runners: small-cap catalysts from SEC filings and press wires, live only (no history to replay)
+        self.runners = None if self.replay else RN.Runners(alpaca.load_keys(), on_update=self.on_runners)
+        self.runner_list: list[dict] = []
+        self.runner_told: set[str] = set()
+        self.fda_cal = load_fda_cal()
         self.book.universe = list(C.UNIVERSE)
         self.jarvis = jarvis.Jarvis(self.context, lambda m: self.emit("jarvis", m))
         self.events: deque = deque(maxlen=200)
@@ -354,6 +377,7 @@ class Engine:
             "settings": ST.get(), "gate_live": self.gate_live(),
             "strats": self.strats, "strat_info": SG.INFO, "strat_state": self.strat_state,
             "budget": self.budget_state(), "top_odds": SG.top_odds(), "earn_cal": self.earn_cal,
+            "runners": self.runner_list, "runner_info": RN.info(), "fda_cal": self.fda_cal, "earn_moves": EARN_MOVES,
         }
 
     # ------------------------------------------------------------ news + options callbacks
@@ -413,6 +437,23 @@ class Engine:
 
     def label(self, p: dict):
         p["playbook"] = PB.for_pick(p, self.book.get(p["ticker"]), self.wire.recent(20, ticker=p["ticker"]))
+
+    def on_runners(self, lst: list[dict]):
+        self.runner_list = lst
+        self.emit("runners", lst)
+        # one quiet feed line per ticker when a catalyst scores in the model's top tier; no voice (most runners
+        # are small caps without options, so they are information, not trades)
+        hot = RN.info().get("hot")
+        if hot is None:
+            return
+        for r in lst:
+            if (r.get("p") or 0) >= hot and r["ticker"] not in self.runner_told:
+                self.runner_told.add(r["ticker"])
+                kinds = ", ".join(RN.LABEL.get(t, t) for t in r["types"][:2]) or "news"
+                gap = f", {r['gap']:+.0%} so far" if r.get("gap") is not None else ""
+                opt = "has options" if r.get("options") else "no options" if r.get("options") is False else "options unknown"
+                self.log_event(f"News runner {r['ticker']} ({kinds}{gap}): {r['p']:.0%} of past catalysts like this ran 50%+ from the open. "
+                               f"{opt}. {r['title'][:90]}", tickers=[r["ticker"]], level="watch", kind="news")
 
     def on_options(self, ticker: str, summary: dict):
         hits = self.setups_for(ticker)
@@ -1565,6 +1606,24 @@ class Engine:
         if cal["earnings"]:
             L.append("EARNINGS TODAY (tracked stocks): " + ", ".join(
                 f"{e['ticker']} {e['when']}" for e in cal["earnings"]))
+        if self.runner_list:
+            ri = RN.info()
+            L.append("NEWS RUNNERS (small-cap catalysts since 4 PM ET yesterday, from SEC 8-K/6-K filings and press wires. "
+                     "p = share of past catalysts with the same type, price, liquidity and gap that traded 50%+ above the open "
+                     f"that day; out of sample the model's top pick each day did that {ri.get('top1_hit', 0) or 0:.0%} of the time. "
+                     "Most are small caps; many have no listed options):")
+            for r in self.runner_list[:14]:
+                L.append(f"  {r['at'][11:16]} {r['ticker']} p={(r.get('p') or 0):.0%} types={','.join(r['types']) or 'none'} "
+                         f"prior close ${r['c0']:.2f} gap {('%+.0f%%' % (100 * r['gap'])) if r.get('gap') is not None else 'n/a'} "
+                         f"options={r.get('options')} [{r['src']}] {r['title'][:140]}")
+        if self.fda_cal:
+            L.append("FDA CALENDAR (upcoming PDUFA dates and trial readouts from SEC filings. p = measured approval rate "
+                     "(PDUFA) or positive-readout rate (topline) for that kind of event and company size, 2024-2026; "
+                     "up_med = median one-day move on a good outcome, p_double = share of good outcomes that doubled):")
+            for e in self.fda_cal[:18]:
+                cap = f"${e['cap'] / 1e6:,.0f}M" if e.get("cap") else "cap n/a"
+                L.append(f"  {e['when']} ({e['prec']}) {e['ticker']} {e['kind']} p={e['p']:.0%} {cap} up_med={e.get('up_med')} "
+                         f"p_double={e.get('p_double')} down_med={e.get('down_med')} options={e.get('options')} flags={e.get('flags')}")
         news_items = self.wire.recent(45)
         if news_items:
             L.append("NEWS WIRE (oldest to newest, ET):")
@@ -1583,6 +1642,8 @@ class Engine:
         if SG.earnings_age_days() > 3:  # the nightly job keeps this fresh; catch up if it missed
             threading.Thread(target=SG.refresh_earnings, kwargs={"log": lambda m: print(m, flush=True)},
                              daemon=True).start()
+        if self.runners:
+            threading.Thread(target=lambda: self.runners.run_forever(self.stop), daemon=True).start()
         for target in (lambda: self.wire.run_forever(self.stop),
                        lambda: self.book.run_forever(self.stop),
                        self.scan_loop, self.watch_loop, self.strip_loop, self.status_loop,

@@ -79,7 +79,7 @@ kbd { font-family: var(--num); }
 #overlay { position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: 0; pointer-events: none; }
 .tags { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
 .core-tip {
-  position: fixed; z-index: 9; pointer-events: none; padding: 9px 12px; min-width: 160px;
+  position: fixed; z-index: 9; pointer-events: none; padding: 9px 12px; min-width: 160px; max-width: 340px; line-height: 1.45;
   background: linear-gradient(160deg, rgba(9, 28, 39, 0.95), rgba(3, 10, 15, 0.96));
   border: 1px solid var(--edge-2); border-radius: 11px;
   font-size: 11.5px; color: var(--text-2); box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.8), 0 0 24px -8px rgba(94, 231, 255, 0.5);
@@ -88,6 +88,7 @@ kbd { font-family: var(--num); }
 }
 .core-tip[hidden] { display: block; opacity: 0; transform: scale(0.97); }
 .core-tip b { color: var(--text); font-size: 13px; letter-spacing: 0.02em; }
+.core-tip .tip-lead { color: var(--text); }
 .core-tip .tip-go { margin-top: 5px; font-size: 10.5px; color: var(--amber); }
 
 /* ------------------------------------------------------------ glass */
@@ -1184,3 +1185,12 @@ body.scrubbing, body.scrubbing * { cursor: ew-resize !important; user-select: no
 @media (hover: hover) and (pointer: fine) { .wd:hover { background: rgba(var(--wc), 0.09); color: var(--text); } .wd:hover i { opacity: 1; } }
 .worlds.flying .wd { pointer-events: none; }
 @media (max-width: 1180px) { .wd { padding: 5px 8px 5px 7px; gap: 5px; } .wd .n { display: none; } }
+
+/* catalysts on the Jarvis page: news runners and the FDA calendar */
+.cat-row { display: grid; grid-template-columns: 54px 40px 1fr; gap: 8px; align-items: baseline; padding: 5px 0; border-top: 1px solid var(--edge); font-size: 12px; cursor: pointer; }
+.cat-row:first-of-type { border-top: 0; }
+.cat-row .tk { font-weight: 600; color: var(--text); letter-spacing: 0.02em; }
+.cat-row .cat-p { font-variant-numeric: tabular-nums; color: var(--text-2); text-align: right; }
+.cat-row .cat-p.hot { color: var(--amber); }
+.cat-row .cat-d { color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (hover: hover) and (pointer: fine) { .cat-row:hover .tk { color: var(--cy, #5ee7ff); } }
