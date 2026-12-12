@@ -1363,8 +1363,10 @@ class Engine:
             if health != self.health:
                 self.health = health
                 self.emit("health", health)
+            # wait until every pick has a final result (a server started late needs a minute to catch up)
+            settled = all(p.get("status") not in ("armed", "forming", "triggered") for p in self.picks)
             if (self.picks and now.time() >= dtime(16, 0) and self.recap_day != self.clock.day
-                    and (self.replay or now.dayofweek < 5)):
+                    and (settled or now.time() >= dtime(16, 15)) and (self.replay or now.dayofweek < 5)):
                 self.recap_day = self.clock.day
                 threading.Thread(target=self.make_recap, daemon=True).start()
             self.stop.wait(5.0)
@@ -1877,6 +1879,7 @@ def make_handler(engine: Engine):
                 return self._json(engine.voice_command(text, focus))
             if path == "/api/voice/hush":
                 engine.voice.stop()
+                engine.jarvis.cancel_voice()
                 return self._json({"ok": True})
             if path == "/api/ask":
                 q = str(body.get("q") or "").strip()[:2000]

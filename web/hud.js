@@ -44,7 +44,8 @@ const title = (s) => String(s || "").toLowerCase().replace(/\b\w/g, (c) => c.toU
 
 class Spring {
   constructor(v, k = 26, c = 10.2) { this.v = v; this.t = v; this.vel = 0; this.k = k; this.c = c; }
-  step(dt) { const a = (this.t - this.v) * this.k - this.vel * this.c; this.vel += a * dt; this.v += this.vel * dt; }
+  // small sub-steps: one big step after dropped frames (a background tab) makes the spring blow up
+  step(dt) { while (dt > 1e-6) { const h = Math.min(dt, 1 / 90); const a = (this.t - this.v) * this.k - this.vel * this.c; this.vel += a * h; this.v += this.vel * h; dt -= h; } }
   set(t) { this.t = t; }
   snap(t) { this.v = this.t = t; this.vel = 0; }
   get busy() { return Math.abs(this.t - this.v) > 0.0015 || Math.abs(this.vel) > 0.0015; }
@@ -404,7 +405,7 @@ function connect() {
     if (trackedOf(S.focus)) renderFocus();
   });
   on("budget", (b) => { S.budget = b; renderPicks(); });
-  on("runners", (lst) => { S.runners = lst; if (World.world === "news") World.sync(); renderWorlds(); EXT.renderJarvisDay(); });
+  on("runners", (lst) => { S.runners = lst; if (World.world === "news") { World.sync(); CITY.render(); } renderWorlds(); EXT.renderJarvisDay(); });
   on("pick", (p) => {
     const arr = p.strat ? (S.strats || (S.strats = [])) : p.watch ? (S.watch || (S.watch = [])) : S.picks;
     const i = arr.findIndex((x) => keyOf(x) === keyOf(p));
@@ -489,6 +490,7 @@ function renderVoice() {
 /* ================================================================ deck: setups + today */
 
 function renderPicks() {
+  if (World.world !== "scan") CITY.render();
   const el = $("#picks-list");
   const sc = S.scan || {};
   $("#picks-note").textContent = sc.status === "done" ? `${sc.passed} of ${sc.seen} passed · ${etTime(sc.at)}` : "";
@@ -655,6 +657,7 @@ function renderRadarOverlay() {
   for (const p of S.picks) { if (p.status in c) c[p.status]++; else if (p.status === "armed" || p.status === "waiting") c.wait++; }
   const cell = (cls, n, label) => `<div class="${cls}${n ? "" : " zero"}"><b>${n}</b><span>${label}</span></div>`;
   $("#counts").innerHTML = S.picks.length ? cell("s-live", c.triggered, "Live") + cell("s-win", c.win, "Target") + cell("s-loss", c.loss, "Stopped") + cell("s-wait", c.wait, "Armed") : "";
+  if (World.world !== "scan") CITY.hud();
   renderRadarCenter();
   ribbonDirty();
   World.measure();
@@ -950,18 +953,19 @@ function deckAnchors() {
   if (flat || !s?.on) return null;
   const o = Math.max(0, Math.min(1, 1 - Math.abs(s.x.v) * 1.45 - (s.z.v < 0 ? -s.z.v * 2.3 : s.z.v * 1.55)));
   if (o < 0.02) return null;
-  const list = $("#picks-list");
-  const lr = list.getBoundingClientRect();
+  const scan = World.world === "scan", list = scan ? $("#picks-list") : CITY.listEl();
+  if (!list || !list.offsetWidth) return null;
+  const lr = list.getBoundingClientRect(), hotT = scan ? S.focus : CITY.cur();
   const out = [];
   for (const row of list.children) {
-    const t = row.dataset?.t;
+    const t = row.dataset?.t || row.dataset?.ct;
     if (!t) continue;
     const node = row.lastElementChild;
-    if (!node || !node.classList.contains("pick-node")) continue;
+    if (!node || !(node.classList.contains("pick-node") || node.classList.contains("cnode"))) continue;
     const r = node.getBoundingClientRect();
     const y = r.top + r.height / 2;
     if (y < lr.top + 6 || y > lr.bottom - 6) continue;
-    out.push({ t, x: r.left + r.width / 2, y, o, hot: t === S.focus, hover: t === S.hoverRow });
+    out.push({ t, x: r.left + r.width / 2, y, o, hot: t === hotT, hover: t === S.hoverRow });
   }
   return out;
 }
@@ -1501,6 +1505,7 @@ function ask(q) {
 let mdQueued = false;
 function onJarvis(m) {
   if (typeof VOICE !== "undefined" && VOICE.ids.has(m.id)) { VOICE.onJarvis(m); return; }
+  if (m.kind === "action") { if (typeof VOICE !== "undefined") VOICE.act(m.action); return; }
   const ex = document.getElementById("ex-" + m.id);
   if (!ex) return;
   const a = ex.querySelector(".a"), st = ex.querySelector(".a-status");
@@ -1540,6 +1545,7 @@ function measureFlat() {
 
 function init() {
   sceneInit();
+  CITY.init();
   measureFlat();
   route = parseHash();
   if (route.page === "ticker") S.focus = route.ticker;
@@ -1548,10 +1554,10 @@ function init() {
   const rig = $("#rig");
   let lastRig = "";
   World.init({
-    getState: () => ({ ...EXT.cityState(), focus: S.focus, sectors: S.sectors, universe: S.universe, detail: S.detail, tt: !!S.tt, gappers: (S.premarket?.gappers || []).map((g) => g.ticker),
+    getState: () => ({ ...EXT.cityState(), focus: route.page === "command" && World.world !== "scan" ? CITY.cur() || S.focus : S.focus, sectors: S.sectors, universe: S.universe, detail: S.detail, tt: !!S.tt, gappers: (S.premarket?.gappers || []).map((g) => g.ticker),
       strats: S.strats || [], fskip: S.strat_state?.skipped || [], feed: S.feed, earn_cal: S.earn_cal || [], day: S.day,
       runners: S.runners || [], runner_info: S.runner_info || {}, fda_cal: S.fda_cal || [], earn_moves: S.earn_moves || {} }),
-    onWorld: (id, phase) => renderWorlds(phase === "leaving" ? id : null),
+    onWorld: (id, phase) => { renderWorlds(phase === "leaving" ? id : null); CITY.onWorld(id, phase); },
     areaFor, blocked: blockedFor,
     anchors: deckAnchors,
     onNeuron: (t) => dive(t),
