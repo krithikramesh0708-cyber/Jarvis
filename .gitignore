@@ -1,0 +1,11 @@
+.env
+.venv/
+.venv-tts/
+cache/
+models/
+logs/
+signals/
+data/
+settings.json
+__pycache__/
+.DS_Store
